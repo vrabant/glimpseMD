@@ -4,6 +4,12 @@
 
 Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File Explorer with full offline CommonMark/GFM fidelity, syntax highlighting, LaTeX math, Mermaid diagrams, View Source, and clean print-to-PDF output—in a single **~6.5 MB** portable executable with zero Electron or Node.js runtime overhead.
 
+## Screenshots
+
+| Light Mode | Dark Mode |
+| --- | --- |
+| ![GlimpseMD Light](docs/screenshots/light.png) | ![GlimpseMD Dark](docs/screenshots/dark.png) |
+
 ## Highlights
 
 - **Single Portable Executable (~6.5 MB):** Pure Rust backend (`tao`, `wry`, `comrak`, `syntect` + `two-face`, `ammonia`, `notify`, DirectWrite) using Windows' built-in Microsoft Edge WebView2 runtime. Supports Windows x64 and ARM64.
@@ -25,12 +31,6 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File E
   - **Export Standalone HTML…** (self-contained `.html` with inlined active theme & syntax styles) and **Print / Save as PDF** via Edge Print Preview with Force Light (ink-friendly) mode, independent print font scale, `@page` margin presets, code-line wrapping, and frontmatter toggle.
   - Lightweight **About** dialog with an opt-in **Check for Updates…** button (zero background/startup network requests).
 - **No-UAC Windows Integration:** Per-user `HKCU\Software\Classes` registration for `.md`, `.markdown`, `.mdown`, and `.mkd`, plus `--register` / `--unregister` CLI flags.
-
-## Screenshots
-
-| Light Mode | Dark Mode |
-| --- | --- |
-| ![GlimpseMD Light](docs/screenshots/light.png) | ![GlimpseMD Dark](docs/screenshots/dark.png) |
 
 ---
 
