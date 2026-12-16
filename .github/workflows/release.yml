@@ -99,7 +99,7 @@ jobs:
           Write-Host "SHA256 (${{ matrix.artifact }}): $hash"
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/${{ matrix.artifact }}
 
