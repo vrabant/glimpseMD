@@ -22,7 +22,7 @@ dirs = "6"
 rfd = "0.17"
 percent-encoding = "2"
 flate2 = "1"
-getrandom = "0.3"
+getrandom = "0.4"
 base64 = "0.22"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
