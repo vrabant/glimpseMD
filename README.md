@@ -26,13 +26,11 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File E
   - Lightweight **About** dialog with an opt-in **Check for Updates…** button (zero background/startup network requests).
 - **No-UAC Windows Integration:** Per-user `HKCU\Software\Classes` registration for `.md`, `.markdown`, `.mdown`, and `.mkd`, plus `--register` / `--unregister` CLI flags.
 
-<!-- TODO: add screenshots under docs/screenshots/ before publishing
 ## Screenshots
 
 | Light Mode | Dark Mode |
 | --- | --- |
 | ![GlimpseMD Light](docs/screenshots/light.png) | ![GlimpseMD Dark](docs/screenshots/dark.png) |
--->
 
 ---
 
