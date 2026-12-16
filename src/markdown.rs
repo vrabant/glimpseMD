@@ -1,11 +1,11 @@
 use crate::protocol::is_unc_path_str;
-use comrak::adapters::SyntaxHighlighterAdapter;
+use comrak::adapters::{SyntaxHighlightMeta, SyntaxHighlighterAdapter};
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::options::Plugins;
 use comrak::{parse_document, Anchorizer, Arena, Options};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
@@ -156,11 +156,11 @@ impl SyntaxHighlighterAdapter for ClassedSyntectAdapter {
     fn write_highlighted(
         &self,
         output: &mut dyn fmt::Write,
-        lang: Option<&str>,
-        code: &str,
+        highlight: &SyntaxHighlightMeta<'_>,
     ) -> fmt::Result {
+        let lang = (!highlight.lang.is_empty()).then_some(highlight.lang);
         if is_mermaid_lang(lang) {
-            return write_html_escaped(output, code);
+            return write_html_escaped(output, highlight.code);
         }
         let ps = syntax_set();
         let syntax = find_syntax(ps, lang);
@@ -169,12 +169,12 @@ impl SyntaxHighlighterAdapter for ClassedSyntectAdapter {
             ps,
             ClassStyle::SpacedPrefixed { prefix: "sy-" },
         );
-        for line in LinesWithEndings::from(code) {
+        for line in LinesWithEndings::from(highlight.code) {
             if gen
                 .parse_html_for_line_which_includes_newline(line)
                 .is_err()
             {
-                return write_html_escaped(output, code);
+                return write_html_escaped(output, highlight.code);
             }
         }
         output.write_str(&gen.finalize())
@@ -183,9 +183,12 @@ impl SyntaxHighlighterAdapter for ClassedSyntectAdapter {
     fn write_pre_tag(
         &self,
         output: &mut dyn fmt::Write,
-        mut attributes: HashMap<&'static str, Cow<'_, str>>,
+        highlight: &SyntaxHighlightMeta<'_>,
+        mut attributes: BTreeMap<&str, Cow<'_, str>>,
     ) -> fmt::Result {
-        let lang = attributes.remove("lang");
+        let lang = attributes.remove("lang").or_else(|| {
+            (!highlight.lang.is_empty()).then(|| Cow::Owned(highlight.lang.to_string()))
+        });
         if is_mermaid_lang(lang.as_deref()) {
             attributes.insert("class", Cow::Borrowed("mermaid"));
         } else if let Some(l) = lang {
@@ -199,7 +202,8 @@ impl SyntaxHighlighterAdapter for ClassedSyntectAdapter {
     fn write_code_tag(
         &self,
         output: &mut dyn fmt::Write,
-        attributes: HashMap<&'static str, Cow<'_, str>>,
+        _highlight: &SyntaxHighlightMeta<'_>,
+        attributes: BTreeMap<&str, Cow<'_, str>>,
     ) -> fmt::Result {
         comrak::html::write_opening_tag(output, "code", attributes)
     }

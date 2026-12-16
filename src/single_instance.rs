@@ -326,7 +326,7 @@ mod tests {
             )
         };
         if probe.is_invalid() {
-            let err = windows::core::Error::from_win32();
+            let err = windows::core::Error::from_thread();
             if err.code() == ERROR_ACCESS_DENIED.to_hresult() {
                 return;
             }

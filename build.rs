@@ -96,13 +96,21 @@ fn main() {
         return;
     }
 
+    let pkg_ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_string());
+    let core_ver = pkg_ver.split('-').next().unwrap_or(&pkg_ver);
+    let mut ver_parts = core_ver.split('.');
+    let maj: u16 = ver_parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let min: u16 = ver_parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let pat: u16 = ver_parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let rc_ver = format!("{maj},{min},{pat},0");
+
     let icon_escaped = icon_path.to_string_lossy().replace('\\', "/");
     let rc_content = format!(
         r#"1 ICON "{icon_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION {rc_ver}
+PRODUCTVERSION {rc_ver}
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -114,11 +122,11 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "FileDescription", "GlimpseMD Markdown Viewer"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "{pkg_ver}"
             VALUE "InternalName", "glimpsemd"
             VALUE "OriginalFilename", "glimpsemd.exe"
             VALUE "ProductName", "GlimpseMD"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "ProductVersion", "{pkg_ver}"
         END
     END
     BLOCK "VarFileInfo"

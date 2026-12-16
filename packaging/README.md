@@ -2,13 +2,13 @@
 
 Nothing in this repository is published automatically. When you are ready to release publicly:
 
-1. **Tag and Build Draft Release**
-   - Push to GitHub (`https://github.com/vrabant/glimpseMD`) and push a tag such as `v0.1.0`:
+1. **Tag and Publish Release**
+   - Bump `version` in `Cargo.toml` and update `CHANGELOG.md`, then push to GitHub (`https://github.com/vrabant/glimpseMD`) with a matching `v*` tag such as `v0.1.0`:
      ```powershell
      git tag v0.1.0
      git push origin main --tags
      ```
-   - `.github/workflows/release.yml` builds `glimpsemd-windows-x64.exe` and `glimpsemd-windows-arm64.exe` (plus `.sha256` files) with build-provenance attestations and uploads them to a **draft** GitHub Release for review before publishing.
+   - `.github/workflows/release.yml` verifies the tag matches `Cargo.toml`, builds `glimpsemd-windows-x64.exe` and `glimpsemd-windows-arm64.exe` (plus `.sha256` files) with build-provenance attestations, and publishes the GitHub Release automatically on tag pushes (manual `workflow_dispatch` runs create a draft release).
 
 2. **Submit Winget Manifest**
    - Copy the uppercase hashes from `glimpsemd-windows-x64.exe.sha256` and `glimpsemd-windows-arm64.exe.sha256` into `InstallerSha256` in `packaging/winget/GlimpseMD.GlimpseMD.installer.yaml`.
