@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Native **Linux support** (`x86_64` and `aarch64`): WebKitGTK 4.1 (`build_gtk`), `mdapp://localhost` / `mdfile://localhost` custom protocol origins, Fontconfig (`fc-list`) font enumeration, owner-only (`0600`) Unix domain socket single-instance IPC, `xdg-open` / `FileManager1` integration, XDG `.desktop` + `xdg-mime` registration, GNOME dark-mode detection, `curl`-based HTTPS update checking, and Linux CI/release workflows (`.tar.gz`, `.deb`, and `.rpm` packages).
 - Drag-resizable sidebar (`toc_width`, `180`–`520` px, persisted in `config.toml`, keyboard-resizable via `role="separator"`).
 - **Workspace Files** sidebar tab (`Ctrl+Shift+E`, `sidebar_tab` persisted) showing a filterable, collapsible Markdown file tree scoped safely to the enclosing `.git` root or document folder.
 - Keyboard-first **Command Palette** (`Ctrl+K`) for searching headings (`#`), workspace/recent files (`Ctrl+Enter` opens in new tab), color themes (`@`), and commands (`>`).

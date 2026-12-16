@@ -65,6 +65,18 @@ pub struct AppStatePayload<'a> {
     pub dangerous_extensions: &'static [&'static str],
     pub app_version: &'static str,
     pub repo_url: &'static str,
+    pub mdapp_origin: &'static str,
+    pub platform: &'static str,
+}
+
+fn current_platform_str() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
 }
 
 pub fn generate_nonce() -> String {
@@ -74,13 +86,15 @@ pub fn generate_nonce() -> String {
 }
 
 pub fn build_csp_with_options(nonce: &str, block_remote_images: bool) -> String {
+    let mdapp = crate::protocol::MDAPP_ORIGIN;
+    let mdfile = crate::protocol::MDFILE_ORIGIN;
     let img_src = if block_remote_images {
-        "img-src 'self' http://mdapp.localhost http://mdfile.localhost data:;"
+        format!("img-src 'self' {mdapp} {mdfile} data:;")
     } else {
-        "img-src 'self' http://mdapp.localhost http://mdfile.localhost https: data:;"
+        format!("img-src 'self' {mdapp} {mdfile} https: data:;")
     };
     format!(
-        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' http://mdapp.localhost 'unsafe-inline'; {img_src} font-src 'self' http://mdapp.localhost; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';"
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' {mdapp} 'unsafe-inline'; {img_src} font-src 'self' {mdapp}; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';"
     )
 }
 
@@ -159,28 +173,31 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
         dangerous_extensions: crate::protocol::DANGEROUS_EXTENSIONS,
         app_version: crate::updater::CURRENT_VERSION,
         repo_url: crate::updater::REPO_URL,
+        mdapp_origin: crate::protocol::MDAPP_ORIGIN,
+        platform: current_platform_str(),
     };
 
     let state_json = safe_json_for_script_tag(&payload);
     let eff_theme = effective_theme_str(ctx.config.theme, ctx.system_dark);
     let mode_str = theme_mode_str(ctx.config.theme);
     let print_margins = ctx.config.print.margins.css_value();
+    let mdapp = crate::protocol::MDAPP_ORIGIN;
 
     let katex_css_tag = if ctx.doc.has_math {
-        "<link rel=\"stylesheet\" href=\"http://mdapp.localhost/vendor/katex/katex.min.css\">"
+        format!("<link rel=\"stylesheet\" href=\"{mdapp}/vendor/katex/katex.min.css\">")
     } else {
-        ""
+        String::new()
     };
     let katex_js_tag = if ctx.doc.has_math {
         format!(
-            "<script defer nonce=\"{nonce}\" src=\"http://mdapp.localhost/vendor/katex/katex.min.js\"></script>"
+            "<script defer nonce=\"{nonce}\" src=\"{mdapp}/vendor/katex/katex.min.js\"></script>"
         )
     } else {
         String::new()
     };
     let mermaid_js_tag = if ctx.doc.has_mermaid {
         format!(
-            "<script defer nonce=\"{nonce}\" src=\"http://mdapp.localhost/vendor/mermaid/mermaid.min.js\"></script>"
+            "<script defer nonce=\"{nonce}\" src=\"{mdapp}/vendor/mermaid/mermaid.min.js\"></script>"
         )
     } else {
         String::new()
@@ -193,10 +210,10 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GlimpseMD - {title}</title>
-<link rel="stylesheet" href="http://mdapp.localhost/viewer.css">
-<link rel="stylesheet" id="theme-css" href="http://mdapp.localhost/theme.css">
-<link rel="stylesheet" href="http://mdapp.localhost/syntax.css">
-<link rel="stylesheet" id="custom-css" href="http://mdapp.localhost/custom.css">
+<link rel="stylesheet" href="{mdapp}/viewer.css">
+<link rel="stylesheet" id="theme-css" href="{mdapp}/theme.css">
+<link rel="stylesheet" href="{mdapp}/syntax.css">
+<link rel="stylesheet" id="custom-css" href="{mdapp}/custom.css">
 {katex_css_tag}
 <style id="print-page-style">@page {{ margin: {print_margins}; }}</style>
 <script id="app-state" type="application/json">{state_json}</script>
@@ -233,7 +250,7 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
 </div>
 {katex_js_tag}
 {mermaid_js_tag}
-<script defer nonce="{nonce}" src="http://mdapp.localhost/viewer.js"></script>
+<script defer nonce="{nonce}" src="{mdapp}/viewer.js"></script>
 </body>
 </html>"##,
         title = escape_html_text(&file_name),
@@ -278,11 +295,14 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
         dangerous_extensions: crate::protocol::DANGEROUS_EXTENSIONS,
         app_version: crate::updater::CURRENT_VERSION,
         repo_url: crate::updater::REPO_URL,
+        mdapp_origin: crate::protocol::MDAPP_ORIGIN,
+        platform: current_platform_str(),
     };
 
     let state_json = safe_json_for_script_tag(&payload);
     let eff_theme = effective_theme_str(ctx.config.theme, ctx.system_dark);
     let mode_str = theme_mode_str(ctx.config.theme);
+    let mdapp = crate::protocol::MDAPP_ORIGIN;
 
     let html = format!(
         r##"<!DOCTYPE html>
@@ -291,9 +311,9 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GlimpseMD</title>
-<link rel="stylesheet" href="http://mdapp.localhost/viewer.css">
-<link rel="stylesheet" id="theme-css" href="http://mdapp.localhost/theme.css">
-<link rel="stylesheet" id="custom-css" href="http://mdapp.localhost/custom.css">
+<link rel="stylesheet" href="{mdapp}/viewer.css">
+<link rel="stylesheet" id="theme-css" href="{mdapp}/theme.css">
+<link rel="stylesheet" id="custom-css" href="{mdapp}/custom.css">
 <script id="app-state" type="application/json">{state_json}</script>
 </head>
 <body>
@@ -312,7 +332,7 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
   <div id="link-preview" class="hidden" aria-hidden="true"></div>
   <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 </div>
-<script defer nonce="{nonce}" src="http://mdapp.localhost/viewer.js"></script>
+<script defer nonce="{nonce}" src="{mdapp}/viewer.js"></script>
 </body>
 </html>"##
     );
@@ -336,7 +356,7 @@ mod tests {
         let csp = build_csp(&n1);
         assert!(csp.contains(&format!("script-src 'nonce-{n1}'")));
         assert!(csp.contains("default-src 'none'"));
-        assert!(csp.contains("http://mdfile.localhost"));
+        assert!(csp.contains(crate::protocol::MDFILE_ORIGIN));
         assert!(csp.contains("object-src 'none'"));
         assert!(csp.contains("frame-src 'none'"));
         assert!(csp.contains("https:"));
@@ -347,7 +367,7 @@ mod tests {
         let nonce = generate_nonce();
         let strict_csp = build_csp_with_options(&nonce, true);
         assert!(!strict_csp.contains("https:"));
-        assert!(strict_csp.contains("http://mdfile.localhost data:;"));
+        assert!(strict_csp.contains(&format!("{} data:;", crate::protocol::MDFILE_ORIGIN)));
 
         let cfg = AppConfig {
             block_remote_images: true,
@@ -396,8 +416,9 @@ mod tests {
         assert!(page_plain.html.contains("id=\"about-modal\""));
         assert!(page_plain.html.contains("id=\"prefs-modal\""));
         assert!(page_plain.html.contains(&format!(
-            "nonce=\"{}\" src=\"http://mdapp.localhost/viewer.js\"",
-            page_plain.nonce
+            "nonce=\"{}\" src=\"{}/viewer.js\"",
+            page_plain.nonce,
+            crate::protocol::MDAPP_ORIGIN
         )));
 
         let math_doc = render_markdown("Math: $x^2$");
@@ -415,8 +436,9 @@ mod tests {
         });
         assert!(page_math.html.contains("katex.min.css"));
         assert!(page_math.html.contains(&format!(
-            "nonce=\"{}\" src=\"http://mdapp.localhost/vendor/katex/katex.min.js\"",
-            page_math.nonce
+            "nonce=\"{}\" src=\"{}/vendor/katex/katex.min.js\"",
+            page_math.nonce,
+            crate::protocol::MDAPP_ORIGIN
         )));
         assert!(!page_math.html.contains("mermaid.min.js"));
 
@@ -435,8 +457,9 @@ mod tests {
         });
         assert!(!page_mermaid.html.contains("katex.min.js"));
         assert!(page_mermaid.html.contains(&format!(
-            "nonce=\"{}\" src=\"http://mdapp.localhost/vendor/mermaid/mermaid.min.js\"",
-            page_mermaid.nonce
+            "nonce=\"{}\" src=\"{}/vendor/mermaid/mermaid.min.js\"",
+            page_mermaid.nonce,
+            crate::protocol::MDAPP_ORIGIN
         )));
     }
 
@@ -487,7 +510,9 @@ mod tests {
         assert!(page.html.contains("id=\"tab-bar\""));
         assert!(page.html.contains("id=\"about-modal\""));
         assert!(page.html.contains("id=\"prefs-modal\""));
-        assert!(page.html.contains("http://mdapp.localhost/viewer.js"));
+        assert!(page
+            .html
+            .contains(&format!("{}/viewer.js", crate::protocol::MDAPP_ORIGIN)));
     }
 
     #[test]

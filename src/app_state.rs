@@ -11,6 +11,7 @@ use glimpsemd::workspace::WorkspaceTree;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+#[cfg(target_os = "windows")]
 use wry::Theme as WryTheme;
 
 #[derive(Debug)]
@@ -213,6 +214,7 @@ pub fn effective_theme_str(theme: ThemeMode, system_dark: bool) -> &'static str 
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn to_wry_theme(theme: ThemeMode) -> WryTheme {
     match theme {
         ThemeMode::Light => WryTheme::Light,
@@ -385,11 +387,12 @@ pub fn load_document_into_state(
 
     sync_window_for_active_tab(shared, watcher, window);
 
+    let mdapp = protocol::MDAPP_ORIGIN;
     let url = match opts.fragment.filter(|f| !f.is_empty()) {
-        Some(f) => format!("http://mdapp.localhost/doc?v={version}#{f}"),
+        Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
         None => match opts.scroll_y.filter(|&y| y > 0) {
-            Some(y) => format!("http://mdapp.localhost/doc?v={version}&scroll={y}"),
-            None => format!("http://mdapp.localhost/doc?v={version}"),
+            Some(y) => format!("{mdapp}/doc?v={version}&scroll={y}"),
+            None => format!("{mdapp}/doc?v={version}"),
         },
     };
     Some(url)
@@ -482,9 +485,10 @@ pub fn open_path_in_new_or_existing_tab(
 
     if let Some(version) = existing {
         sync_window_for_active_tab(shared, watcher, window);
+        let mdapp = protocol::MDAPP_ORIGIN;
         let url = match fragment.filter(|f| !f.is_empty()) {
-            Some(f) => format!("http://mdapp.localhost/doc?v={version}#{f}"),
-            None => format!("http://mdapp.localhost/doc?v={version}"),
+            Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
+            None => format!("{mdapp}/doc?v={version}"),
         };
         let _ = webview.load_url(&url);
         return;
@@ -605,9 +609,10 @@ pub fn open_path_in_new_tab(
     };
 
     sync_window_for_active_tab(shared, watcher, window);
+    let mdapp = protocol::MDAPP_ORIGIN;
     let url = match opts.fragment.filter(|f| !f.is_empty()) {
-        Some(f) => format!("http://mdapp.localhost/doc?v={version}#{f}"),
-        None => format!("http://mdapp.localhost/doc?v={version}"),
+        Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
+        None => format!("{mdapp}/doc?v={version}"),
     };
     let _ = webview.load_url(&url);
 }
@@ -680,8 +685,9 @@ pub fn reload_current_file(
 
     if needs_full_reload {
         let reloaded_param = if force_full { "&reloaded=1" } else { "" };
+        let mdapp = protocol::MDAPP_ORIGIN;
         let _ = webview.load_url(&format!(
-            "http://mdapp.localhost/doc?v={version}&preserve=1{reloaded_param}"
+            "{mdapp}/doc?v={version}&preserve=1{reloaded_param}"
         ));
     } else {
         let st = read_state(shared);

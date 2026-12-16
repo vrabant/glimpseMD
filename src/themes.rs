@@ -446,7 +446,7 @@ mod tests {
         assert!(html.contains("Document Metadata (1)"));
         assert!(html.contains("<main id=\"doc-wrapper\">"));
         assert!(html.contains("Export Title"));
-        assert!(!html.contains("http://mdapp.localhost"));
+        assert!(!html.contains(crate::protocol::MDAPP_ORIGIN));
     }
 
     #[test]

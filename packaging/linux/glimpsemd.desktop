@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GlimpseMD
+GenericName=Markdown Viewer
+Comment=Fast, single-binary offline Markdown viewer
+Exec=/usr/bin/glimpsemd %f
+Icon=glimpsemd
+Terminal=false
+Categories=Utility;TextEditor;Viewer;
+MimeType=text/markdown;text/x-markdown;
+StartupNotify=true

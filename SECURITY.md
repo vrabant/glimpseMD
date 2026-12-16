@@ -22,5 +22,5 @@ GlimpseMD treats opened Markdown files as untrusted input:
 - Every render uses a strict per-render nonce Content Security Policy (`default-src 'none'; script-src 'nonce-...'`).
 - Local media requests (`mdfile://`) are limited to allowlisted image MIME types, bounded in file size, confined to the `.git` repository root (or up to 2 non-root parent directories outside a repo), and served with `X-Content-Type-Options: nosniff`.
 - UNC shares and raw device paths (`\\server\share\...`, `\\?\GLOBALROOT\...`, `\\.\...`) are blocked before filesystem canonicalization.
-- Single-instance named pipes restrict connections to local clients (`PIPE_REJECT_REMOTE_CLIENTS`) and the current user's SID.
-- Dangerous executable, script, shortcut, and web-archive extensions are permanently non-overridable and reveal safely in File Explorer instead of launching.
+- Single-instance IPC restricts connections locally: Windows named pipes use `PIPE_REJECT_REMOTE_CLIENTS` and the current user's SID, while Linux Unix domain sockets are placed under `$XDG_RUNTIME_DIR` with `0600` permissions.
+- Dangerous executable, script, shortcut, package, and web-archive extensions (`.exe`, `.ps1`, `.bat`, `.desktop`, `.appimage`, `.sh`, `.svg`, etc.) are permanently non-overridable and reveal safely in the file manager instead of launching.

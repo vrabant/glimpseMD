@@ -6,6 +6,9 @@
   if (!stateEl) return;
 
   const state = JSON.parse(stateEl.textContent || "{}");
+  const isWindows = (state.platform || "windows") === "windows";
+  const fileManagerLabel = isWindows ? "Explorer" : "File Manager";
+  const mdappOrigin = state.mdapp_origin || "http://mdapp.localhost";
   let sourceMode = false;
   let activePopover = null;
   let popoverReturnAnchorId = null;
@@ -816,7 +819,7 @@
         <button class="menu-item" id="fm-new-tab" type="button" role="menuitem" aria-keyshortcuts="Control+T"><span>New Tab</span><span class="menu-shortcut" aria-hidden="true">Ctrl+T</span></button>
         ${tabs.length >= 2 ? `<button class="menu-item" id="fm-close-tab" type="button" role="menuitem" aria-keyshortcuts="Control+W"><span>Close Tab</span><span class="menu-shortcut" aria-hidden="true">Ctrl+W</span></button>` : ""}
         ${state.file_path ? `<div class="menu-divider" role="separator"></div>
-          <button class="menu-item" id="fm-reveal" type="button" role="menuitem"><span>Reveal in Explorer</span></button>
+          <button class="menu-item" id="fm-reveal" type="button" role="menuitem"><span>Reveal in ${fileManagerLabel}</span></button>
           <button class="menu-item" id="fm-export-html" type="button" role="menuitem"><span>Export Standalone HTML…</span></button>
           <button class="menu-item" id="fm-print" type="button" role="menuitem" aria-keyshortcuts="Control+P"><span>Print / Save as PDF…</span><span class="menu-shortcut" aria-hidden="true">Ctrl+P</span></button>` : ""}
         ${recentsHeader ? `<div class="menu-divider" role="separator"></div>${recentsHeader}` : ""}
@@ -1899,7 +1902,7 @@
           <span>Default <code>.md</code> viewer: <strong>${state.is_associated ? "Registered" : "Not registered"}</strong></span>
           <div>
             <button class="secondary-btn" id="empty-assoc-btn" type="button">${state.is_associated ? "Unregister" : "Register"}</button>
-            <button class="secondary-btn" id="empty-default-apps" type="button">Windows Defaults…</button>
+            ${isWindows ? '<button class="secondary-btn" id="empty-default-apps" type="button">Windows Defaults…</button>' : ""}
           </div>
         </div>
       </div>
@@ -1922,7 +1925,7 @@
     external: "External",
     markdown: "Markdown",
     missing: "Missing",
-    explorer: "Explorer",
+    explorer: isWindows ? "Explorer" : "Reveal",
     folder: "Folder",
     blocked: "Blocked",
   };
@@ -2420,7 +2423,7 @@
           items.push({ divider: true });
           items.push({ label: "Copy as HTML", fn: () => copyDocumentHtml() });
           items.push({ label: "Copy File Path", fn: () => copyText(state.file_path) });
-          items.push({ label: "Reveal in Explorer", fn: () => postIpc("reveal_current_file") });
+          items.push({ label: `Reveal in ${fileManagerLabel}`, fn: () => postIpc("reveal_current_file") });
         }
       } else {
         items.push({ label: "Open File…", shortcut: "Ctrl+O", fn: () => postIpc("open_file_dialog") });
@@ -2500,7 +2503,7 @@
       { id: "behavior", label: "Behavior" },
       { id: "security", label: "Security" },
       { id: "print", label: "Print" },
-      { id: "windows", label: "Windows" },
+      { id: "windows", label: isWindows ? "Windows" : "Desktop" },
     ];
 
     const navHtml = categories
@@ -2535,12 +2538,12 @@
         <div class="prefs-row">
           <label class="prefs-row-label" for="pref-color-theme"><span>Color Theme</span></label>
           <select class="pop-select" id="pref-color-theme">${themeOpts}</select>
-          <div class="prefs-desc">Add custom <code>.css</code> themes in <code>%APPDATA%\\GlimpseMD\\themes</code> or override styles in <code>custom.css</code>.</div>
+          <div class="prefs-desc">Add custom <code>.css</code> themes in <code>${isWindows ? "%APPDATA%\\GlimpseMD\\themes" : "~/.config/GlimpseMD/themes"}</code> or override styles in <code>custom.css</code>.</div>
           <div class="prefs-actions-row">
             <button class="about-btn" id="pref-open-themes" type="button">Open Themes Folder…</button>
           </div>
         </div>
-        <div class="prefs-row">
+        ${isWindows ? `<div class="prefs-row">
           <label class="pop-check">
             <input type="checkbox" id="pref-match-titlebar" ${cfg.match_titlebar_color !== false ? "checked" : ""}>
             <span>Match titlebar color to active theme</span>
@@ -2549,7 +2552,7 @@
             <input type="checkbox" id="pref-mica" ${cfg.mica_backdrop !== false ? "checked" : ""}>
             <span>Windows 11 Mica titlebar backdrop</span>
           </label>
-        </div>
+        </div>` : ""}
       `;
     } else if (prefsTab === "reading") {
       const bodyPresets = ["System UI", "Serif", "Monospace"];
@@ -2633,7 +2636,7 @@
             <input type="checkbox" id="pref-open-tabs" ${cfg.open_in_tabs !== false ? "checked" : ""}>
             <span>Open files in tabs (single-window mode)</span>
           </label>
-          <div class="prefs-desc">When enabled, opening a Markdown file from Explorer opens it as a new tab in the running GlimpseMD window. Disable to launch a separate window per file.</div>
+          <div class="prefs-desc">When enabled, opening a Markdown file from ${fileManagerLabel} opens it as a new tab in the running GlimpseMD window. Disable to launch a separate window per file.</div>
           <label class="pop-check">
             <input type="checkbox" id="pref-bg-tabs" ${cfg.open_middle_click_in_background !== false ? "checked" : ""}>
             <span>Open middle-clicked links in background tabs</span>
@@ -2673,11 +2676,11 @@
             <input type="checkbox" id="pref-open-safe-files" ${openSafe ? "checked" : ""}>
             <span>Open allowlisted non-Markdown files in their default app</span>
           </label>
-          <div class="prefs-desc">When disabled, clicking any local non-Markdown file reveals it in File Explorer instead of launching it.</div>
+          <div class="prefs-desc">When disabled, clicking any local non-Markdown file reveals it in ${isWindows ? "File Explorer" : "your file manager"} instead of launching it.</div>
         </div>
         <div class="prefs-row">
           <label class="prefs-row-label" for="pref-allowed-exts"><span>Allowed File Extensions</span></label>
-          <div class="prefs-desc">Comma- or whitespace-separated extensions opened directly when enabled above. Executable, script, shortcut, and macro extensions (such as <code>exe</code>, <code>ps1</code>, <code>bat</code>, <code>lnk</code>) are always blocked and reveal in Explorer.</div>
+          <div class="prefs-desc">Comma- or whitespace-separated extensions opened directly when enabled above. Executable, script, shortcut, and macro extensions (such as <code>exe</code>, <code>ps1</code>, <code>bat</code>, <code>lnk</code>, <code>sh</code>, <code>desktop</code>) are always blocked and reveal in ${fileManagerLabel}.</div>
           <textarea class="prefs-textarea" id="pref-allowed-exts" spellcheck="false" ${openSafe ? "" : "disabled"}>${escapeHtml(allowedExts.join(", "))}</textarea>
           <div class="prefs-actions-row">
             <button class="about-btn about-btn-primary" id="pref-save-exts" type="button" ${openSafe ? "" : "disabled"}>Apply Extensions</button>
@@ -2721,13 +2724,16 @@
         </div>
       `;
     } else if (prefsTab === "windows") {
+      const assocDesc = isWindows
+        ? "Registers <code>.md</code>, <code>.markdown</code>, <code>.mdown</code>, and <code>.mkd</code> under your per-user Windows registry (<code>HKCU</code>) without requiring Administrator permission."
+        : "Installs a per-user desktop entry at <code>~/.local/share/applications/glimpsemd.desktop</code> and associates Markdown MIME types via <code>xdg-mime</code>.";
       panelHtml = `
         <div class="prefs-row">
           <div class="prefs-row-label"><span>Default Markdown Viewer</span><span>${state.is_associated ? "Registered ✓" : "Not registered"}</span></div>
-          <div class="prefs-desc">Registers <code>.md</code>, <code>.markdown</code>, <code>.mdown</code>, and <code>.mkd</code> under your per-user Windows registry (<code>HKCU</code>) without requiring Administrator permission.</div>
+          <div class="prefs-desc">${assocDesc}</div>
           <div class="prefs-actions-row">
             <button class="about-btn about-btn-primary" id="pref-assoc" type="button">${state.is_associated ? "Unregister" : "Register GlimpseMD"}</button>
-            <button class="about-btn" id="pref-default-apps" type="button">Open Windows Default Apps…</button>
+            ${isWindows ? '<button class="about-btn" id="pref-default-apps" type="button">Open Windows Default Apps…</button>' : ""}
           </div>
         </div>
       `;
@@ -2779,7 +2785,7 @@
       const themeId = e.target.value;
       const themeLink = document.getElementById("theme-css");
       if (themeLink) {
-        themeLink.href = `http://mdapp.localhost/theme.css?id=${encodeURIComponent(themeId)}&v=${Date.now()}`;
+        themeLink.href = `${mdappOrigin}/theme.css?id=${encodeURIComponent(themeId)}&v=${Date.now()}`;
       }
       updateConfig({ color_theme: themeId });
       if (state.has_mermaid) {
@@ -3009,14 +3015,14 @@
           </div>
           <button class="tb-btn" id="about-close" type="button" title="Close (Esc)" aria-label="Close about dialog">✕</button>
         </div>
-        <p class="about-desc">Fast, lightweight, offline Markdown viewer for Windows with GitHub Flavored Markdown, KaTeX math, Mermaid diagrams, and native printing.</p>
+        <p class="about-desc">Fast, lightweight, offline Markdown viewer with GitHub Flavored Markdown, KaTeX math, Mermaid diagrams, and native printing.</p>
         <div class="about-actions">
           <button class="about-btn about-btn-primary" id="btn-check-updates" type="button">Check for Updates…</button>
           <button class="about-btn" id="btn-about-repo" type="button">GitHub Repository</button>
         </div>
         <div class="about-update-status hidden" id="about-update-status" role="status" aria-live="polite"></div>
         <div class="about-credits">
-          Licensed under MIT. Built with Rust, tao/wry (WebView2), comrak, syntect/two-face, ammonia, KaTeX, and Mermaid.
+          Licensed under MIT. Built with Rust, tao/wry (${isWindows ? "WebView2" : "WebKitGTK"}), comrak, syntect/two-face, ammonia, KaTeX, and Mermaid.
         </div>
       </div>
     `;
@@ -3360,7 +3366,7 @@
           run: () => {
             const themeLink = document.getElementById("theme-css");
             if (themeLink) {
-              themeLink.href = `http://mdapp.localhost/theme.css?id=${encodeURIComponent(t.id)}&v=${Date.now()}`;
+              themeLink.href = `${mdappOrigin}/theme.css?id=${encodeURIComponent(t.id)}&v=${Date.now()}`;
             }
             updateConfig({ color_theme: t.id });
             if (state.has_mermaid) {

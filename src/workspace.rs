@@ -307,7 +307,11 @@ mod tests {
         assert_eq!(unc_tree.total_files, 0);
         assert!(unc_tree.nodes.is_empty());
 
-        let drive_root = Path::new(r"C:\");
+        let drive_root = if cfg!(windows) {
+            Path::new(r"C:\")
+        } else {
+            Path::new("/")
+        };
         let root_tree = scan_workspace(drive_root, None);
         assert_eq!(root_tree.total_files, 0);
         assert!(root_tree.nodes.is_empty());

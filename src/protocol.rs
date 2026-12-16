@@ -5,6 +5,16 @@ use std::path::{Component, Path, PathBuf};
 
 pub const MAX_MDFILE_BYTES: u64 = 50 * 1024 * 1024;
 
+#[cfg(target_os = "windows")]
+pub const MDAPP_ORIGIN: &str = "http://mdapp.localhost";
+#[cfg(not(target_os = "windows"))]
+pub const MDAPP_ORIGIN: &str = "mdapp://localhost";
+
+#[cfg(target_os = "windows")]
+pub const MDFILE_ORIGIN: &str = "http://mdfile.localhost";
+#[cfg(not(target_os = "windows"))]
+pub const MDFILE_ORIGIN: &str = "mdfile://localhost";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub path: PathBuf,
@@ -191,6 +201,20 @@ pub const DANGEROUS_EXTENSIONS: &[&str] = &[
     "xhtml",
     "mht",
     "mhtml",
+    "desktop",
+    "appimage",
+    "run",
+    "bash",
+    "zsh",
+    "fish",
+    "csh",
+    "ksh",
+    "deb",
+    "rpm",
+    "flatpak",
+    "flatpakref",
+    "snap",
+    "so",
 ];
 
 pub fn default_allowed_extensions() -> Vec<String> {
@@ -605,7 +629,11 @@ pub fn format_link_preview(action: &LinkAction) -> LinkPreview {
         },
         LinkAction::RevealInExplorer(path) => LinkPreview {
             kind: "explorer",
-            label: format!("Reveal in Explorer: {}", strip_verbatim_str(path)),
+            label: if cfg!(target_os = "windows") {
+                format!("Reveal in Explorer: {}", strip_verbatim_str(path))
+            } else {
+                format!("Reveal in File Manager: {}", strip_verbatim_str(path))
+            },
         },
         LinkAction::OpenFolder(path) => LinkPreview {
             kind: "folder",
@@ -865,9 +893,14 @@ mod tests {
                 label: "https://example.com".into(),
             }
         );
+        let existing_input = if cfg!(target_os = "windows") {
+            PathBuf::from(format!(r"\\?\{}", existing_md.display()))
+        } else {
+            existing_md.clone()
+        };
         assert_eq!(
             format_link_preview(&LinkAction::MarkdownFile {
-                path: PathBuf::from(format!(r"\\?\{}", existing_md.display())),
+                path: existing_input,
                 fragment: Some("usage".into()),
             }),
             LinkPreview {
@@ -900,7 +933,11 @@ mod tests {
             ))),
             LinkPreview {
                 kind: "explorer",
-                label: r"Reveal in Explorer: C:\docs\run.bat".into(),
+                label: if cfg!(target_os = "windows") {
+                    r"Reveal in Explorer: C:\docs\run.bat".into()
+                } else {
+                    r"Reveal in File Manager: C:\docs\run.bat".into()
+                },
             }
         );
         assert_eq!(
@@ -1060,6 +1097,8 @@ mod tests {
             "ws",
             "jnlp",
             "website",
+            "desktop",
+            "appimage",
         ];
 
         for ext in newly_blocked {
@@ -1119,29 +1158,49 @@ mod tests {
 
     #[test]
     fn test_ascend_without_root_never_widens_to_drive_root() {
-        assert_eq!(
-            ascend_without_root(Path::new(r"C:\docs"), 2),
-            PathBuf::from(r"C:\docs")
-        );
-        assert_eq!(
-            ascend_without_root(Path::new(r"C:\a\b"), 2),
-            PathBuf::from(r"C:\a")
-        );
-        assert_eq!(
-            ascend_without_root(Path::new(r"C:\a\b\c"), 2),
-            PathBuf::from(r"C:\a")
-        );
-        assert_eq!(
-            ascend_without_root(Path::new(r"\\?\C:\docs"), 2),
-            PathBuf::from(r"\\?\C:\docs")
-        );
-        assert_eq!(
-            ascend_without_root(Path::new(r"\\?\C:\a\b"), 2),
-            PathBuf::from(r"\\?\C:\a")
-        );
-        assert_eq!(
-            ascend_without_root(Path::new(r"C:\"), 2),
-            PathBuf::from(r"C:\")
-        );
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(
+                ascend_without_root(Path::new(r"C:\docs"), 2),
+                PathBuf::from(r"C:\docs")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new(r"C:\a\b"), 2),
+                PathBuf::from(r"C:\a")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new(r"C:\a\b\c"), 2),
+                PathBuf::from(r"C:\a")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new(r"\\?\C:\docs"), 2),
+                PathBuf::from(r"\\?\C:\docs")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new(r"\\?\C:\a\b"), 2),
+                PathBuf::from(r"\\?\C:\a")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new(r"C:\"), 2),
+                PathBuf::from(r"C:\")
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                ascend_without_root(Path::new("/docs"), 2),
+                PathBuf::from("/docs")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new("/a/b"), 2),
+                PathBuf::from("/a")
+            );
+            assert_eq!(
+                ascend_without_root(Path::new("/a/b/c"), 2),
+                PathBuf::from("/a")
+            );
+            assert_eq!(ascend_without_root(Path::new("/"), 2), PathBuf::from("/"));
+        }
     }
 }

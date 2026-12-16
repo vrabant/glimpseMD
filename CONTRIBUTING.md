@@ -4,11 +4,10 @@ Thank you for contributing to GlimpseMD!
 
 ## Prerequisites
 
-- **OS:** Windows 10 or Windows 11 (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`)
 - **Rust:** Stable toolchain (`rustfmt` and `clippy` components installed)
-- **Build Tools:** Visual Studio 2022 C++ Build Tools (including `rc.exe` from the Windows SDK)
-- **Runtime:** Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11)
-- **Frontend Lint/Format (optional, zero Node.js):** Standalone [Biome](https://biomejs.dev/) CLI (`winget install biomejs.biome`)
+- **Windows:** Windows 10/11 (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`), Visual Studio 2022 C++ Build Tools (including `rc.exe` from the Windows SDK), and Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11)
+- **Linux:** `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`, `libsoup-3.0-dev`, `pkg-config`, and `fontconfig` (or equivalent `gtk3` / `webkit2gtk-4.1` / `libsoup3` packages on Fedora/Arch)
+- **Frontend Lint/Format (optional, zero Node.js):** Standalone [Biome](https://biomejs.dev/) CLI (`winget install biomejs.biome` on Windows, or official Linux release binary)
 
 ## Local Setup
 

@@ -1,14 +1,4 @@
-use crate::util::to_wide_null;
 use serde::{Deserialize, Serialize};
-use std::ffi::c_void;
-use windows::core::{w, PCWSTR};
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE,
-};
 
 pub const REPO_OWNER: &str = "vrabant";
 pub const REPO_NAME: &str = "glimpseMD";
@@ -30,18 +20,6 @@ pub struct UpdateCheckResult {
 struct GitHubRelease {
     tag_name: Option<String>,
     html_url: Option<String>,
-}
-
-struct WinHttpHandle(*mut c_void);
-
-impl Drop for WinHttpHandle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let _ = WinHttpCloseHandle(self.0);
-            }
-        }
-    }
 }
 
 pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64, bool)> {
@@ -118,7 +96,31 @@ pub fn parse_github_release_json(body: &str, current_version: &str) -> UpdateChe
     }
 }
 
+#[cfg(target_os = "windows")]
 fn fetch_https_json(host: &str, path: &str) -> Result<String, String> {
+    use crate::util::to_wide_null;
+    use std::ffi::c_void;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Networking::WinHttp::{
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+        WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+        WinHttpSendRequest, WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    };
+
+    struct WinHttpHandle(*mut c_void);
+
+    impl Drop for WinHttpHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = WinHttpCloseHandle(self.0);
+                }
+            }
+        }
+    }
+
     let ua = to_wide_null(&format!("GlimpseMD/{CURRENT_VERSION}"));
     let mut raw_session = unsafe {
         WinHttpOpen(
@@ -244,6 +246,70 @@ fn fetch_https_json(host: &str, path: &str) -> Result<String, String> {
     String::from_utf8(body).map_err(|_| "Response was not valid UTF-8.".to_string())
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
+pub(crate) fn parse_curl_response(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim_end_matches(['\r', '\n']);
+    let (body, status_str) = match trimmed.rsplit_once('\n') {
+        Some((b, s)) => (b, s.trim()),
+        None => ("", trimmed.trim()),
+    };
+    let status_code = status_str
+        .parse::<u16>()
+        .map_err(|_| "Failed to read HTTP response status.".to_string())?;
+    if status_code == 404 {
+        return Err("No published GitHub releases found yet.".to_string());
+    }
+    if status_code == 403 {
+        return Err("GitHub API rate limit reached; try again later.".to_string());
+    }
+    if status_code != 200 {
+        return Err(format!("GitHub returned HTTP {status_code}."));
+    }
+    if body.len() > MAX_RESPONSE_BYTES {
+        return Err("GitHub response exceeded size limit.".to_string());
+    }
+    Ok(body.to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn fetch_https_json(host: &str, path: &str) -> Result<String, String> {
+    let url = format!("https://{host}{path}");
+    let max_size = MAX_RESPONSE_BYTES.to_string();
+    let user_agent = format!("GlimpseMD/{CURRENT_VERSION}");
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            &max_size,
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "X-GitHub-Api-Version: 2022-11-28",
+            "-A",
+            &user_agent,
+            "-w",
+            "\n%{http_code}",
+            &url,
+        ])
+        .output()
+        .map_err(|_| "Unable to run curl to check for updates.".to_string())?;
+
+    if !output.status.success() && output.stdout.is_empty() {
+        return Err("Network request failed (offline or blocked).".to_string());
+    }
+
+    let text = String::from_utf8(output.stdout)
+        .map_err(|_| "Response was not valid UTF-8.".to_string())?;
+    parse_curl_response(&text)
+}
+
 pub fn check_for_updates() -> UpdateCheckResult {
     check_for_updates_for(REPO_OWNER, REPO_NAME)
 }
@@ -314,5 +380,20 @@ mod tests {
         assert_eq!(REPO_OWNER, "vrabant");
         assert_eq!(REPO_NAME, "glimpseMD");
         assert_eq!(REPO_URL, "https://github.com/vrabant/glimpseMD");
+    }
+
+    #[test]
+    fn test_parse_curl_response_handles_status_codes() {
+        assert_eq!(
+            parse_curl_response("{\"tag_name\":\"v0.2.0\"}\n200").unwrap(),
+            "{\"tag_name\":\"v0.2.0\"}"
+        );
+        assert!(parse_curl_response("not found\n404")
+            .unwrap_err()
+            .contains("No published"));
+        assert!(parse_curl_response("rate limit\n403")
+            .unwrap_err()
+            .contains("rate limit"));
+        assert!(parse_curl_response("err\n502").unwrap_err().contains("502"));
     }
 }

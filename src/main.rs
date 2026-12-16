@@ -1,12 +1,17 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 mod app_state;
 mod ipc;
 mod server;
 
+#[cfg(target_os = "windows")]
+use app_state::to_wry_theme;
 use app_state::{
     apply_window_appearance, load_document_into_state, open_path_in_new_or_existing_tab,
-    read_state, reload_current_file, save_window_geometry, show_unc_blocked_dialog, to_wry_theme,
+    read_state, reload_current_file, save_window_geometry, show_unc_blocked_dialog,
     validate_external_open_path, write_state, LoadDocOptions, SharedDocState, TabState, UserEvent,
 };
 use glimpsemd::config;
@@ -22,9 +27,12 @@ use std::sync::{Arc, RwLock};
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(target_os = "windows")]
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Icon, WindowBuilder};
-use wry::{DragDropEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+#[cfg(target_os = "windows")]
+use wry::WebViewBuilderExtWindows;
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
 fn create_app_icon() -> Option<Icon> {
     const ICON_64_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
@@ -162,6 +170,7 @@ fn main() {
 
     let start_always_on_top = initial_cfg.always_on_top;
     let start_open_in_tabs = initial_cfg.open_in_tabs;
+    #[cfg(target_os = "windows")]
     let initial_wry_theme = to_wry_theme(initial_cfg.theme);
     let init_w = initial_cfg.window_width.unwrap_or(1080) as f64;
     let init_h = initial_cfg.window_height.unwrap_or(780) as f64;
@@ -213,7 +222,10 @@ fn main() {
         win_builder = win_builder.with_window_icon(Some(icon));
     }
     let window = win_builder.build(&event_loop).expect("create window");
+    #[cfg(target_os = "windows")]
     let hwnd = window.hwnd();
+    #[cfg(not(target_os = "windows"))]
+    let hwnd: isize = 0;
     let init_bg = apply_window_appearance(hwnd, &read_state(&shared).config, system_dark);
     if start_always_on_top {
         window.set_always_on_top(true);
@@ -239,31 +251,35 @@ fn main() {
         let _ = show_proxy.send_event(UserEvent::ShowWindow);
     });
 
+    let mdapp = protocol::MDAPP_ORIGIN;
     let initial_url = match initial_fragment.as_deref() {
-        Some(f) if initial_watch_file.is_some() => format!("http://mdapp.localhost/doc#{f}"),
-        _ => "http://mdapp.localhost/doc".to_string(),
+        Some(f) if initial_watch_file.is_some() => format!("{mdapp}/doc#{f}"),
+        _ => format!("{mdapp}/doc"),
     };
+    let allowed_origin_prefix = format!("{mdapp}/");
 
+    let webview_dir_name = if cfg!(target_os = "windows") {
+        "WebView2"
+    } else {
+        "WebKit"
+    };
     let webview_data_dir = dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("GlimpseMD")
-        .join("WebView2");
+        .join(webview_dir_name);
     let _ = std::fs::create_dir_all(&webview_data_dir);
     let mut web_context = WebContext::new(Some(webview_data_dir));
 
-    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
-        .with_theme(initial_wry_theme)
+    let builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_background_color((init_bg.0, init_bg.1, init_bg.2, 255))
         .with_devtools(cfg!(debug_assertions))
-        .with_browser_accelerator_keys(false)
-        .with_default_context_menus(false)
         .with_custom_protocol("mdapp".to_string(), move |_id, req| {
             server::handle_mdapp_request(&state_for_mdapp, &req)
         })
         .with_custom_protocol("mdfile".to_string(), move |_id, req| {
             server::handle_mdfile_request(&state_for_mdfile, &req)
         })
-        .with_navigation_handler(|uri| uri.starts_with("http://mdapp.localhost/"))
+        .with_navigation_handler(move |uri| uri.starts_with(&allowed_origin_prefix))
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::IpcMessage(req.into_body()));
         })
@@ -291,9 +307,23 @@ fn main() {
             }
             false
         })
-        .with_url(&initial_url)
+        .with_url(&initial_url);
+
+    #[cfg(target_os = "windows")]
+    let webview = builder
+        .with_theme(initial_wry_theme)
+        .with_browser_accelerator_keys(false)
+        .with_default_context_menus(false)
         .build(&window)
         .expect("create WebView2");
+
+    #[cfg(not(target_os = "windows"))]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window.default_vbox().expect("get GTK vbox");
+        builder.build_gtk(vbox).expect("create WebKitGTK webview")
+    };
 
     let mut window_shown = false;
     let mut last_logical_size: Option<(u32, u32)> = None;

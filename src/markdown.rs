@@ -339,6 +339,8 @@ fn rewrite_img_src(raw_src: &str) -> Option<String> {
         || lower.starts_with("javascript:")
         || lower.starts_with("vbscript:")
         || lower.starts_with("data:")
+        || lower.starts_with("mdfile:")
+        || lower.starts_with("mdapp:")
     {
         return None;
     }
@@ -352,10 +354,11 @@ fn rewrite_img_src(raw_src: &str) -> Option<String> {
     let slash_norm = decoded.replace('\\', "/");
     let encoded =
         utf8_percent_encode(slash_norm.trim_start_matches('/'), MDFILE_PATH_ENCODE_SET).to_string();
+    let origin = crate::protocol::MDFILE_ORIGIN;
     if slash_norm.starts_with('/') {
-        Some(format!("http://mdfile.localhost/root/{encoded}"))
+        Some(format!("{origin}/root/{encoded}"))
     } else {
-        Some(format!("http://mdfile.localhost/rel/{encoded}"))
+        Some(format!("{origin}/rel/{encoded}"))
     }
 }
 
@@ -998,21 +1001,20 @@ name = "glimpsemd"
 ![unc2](//server/share/leak.png)
 "#;
         let doc = render_markdown(md);
+        let origin = crate::protocol::MDFILE_ORIGIN;
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/images/my%20photo.png"));
+            .contains(&format!("{origin}/rel/images/my%20photo.png")));
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/images/my%20photo%202.png"));
+            .contains(&format!("{origin}/rel/images/my%20photo%202.png")));
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/images/raw%20html%20space.png"));
+            .contains(&format!("{origin}/rel/images/raw%20html%20space.png")));
+        assert!(doc.html_body.contains(&format!("{origin}/rel/../pic.svg")));
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/../pic.svg"));
-        assert!(doc
-            .html_body
-            .contains("http://mdfile.localhost/root/assets/logo.webp"));
+            .contains(&format!("{origin}/root/assets/logo.webp")));
         assert!(doc.html_body.contains("https://example.com/banner.png"));
         assert!(
             !doc.html_body.contains("leak.png"),
@@ -1045,19 +1047,18 @@ name = "glimpsemd"
 </picture>
 "#;
         let doc = render_markdown(md);
+        let origin = crate::protocol::MDFILE_ORIGIN;
+        assert!(doc.html_body.contains(&format!("{origin}/rel/dark.png")));
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/dark.png"));
+            .contains(&format!("{origin}/rel/assets/sample%20badge.png 2x")));
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/assets/sample%20badge.png 2x"));
-        assert!(doc
-            .html_body
-            .contains("http://mdfile.localhost/rel/assets/my%20pic.png"));
+            .contains(&format!("{origin}/rel/assets/my%20pic.png")));
         assert!(doc.html_body.contains("https://example.com/ok.webp 1.5x"));
         assert!(doc
             .html_body
-            .contains("http://mdfile.localhost/rel/fallback.png"));
+            .contains(&format!("{origin}/rel/fallback.png")));
         assert!(!doc.html_body.contains("leak.png"));
     }
 
@@ -1072,12 +1073,11 @@ name = "glimpsemd"
 
     #[test]
     fn test_http_external_image_blocked_while_https_allowed() {
-        let md = r#"
-![http](http://example.com/insecure.png)
-![spoof](http://mdfile.localhost/rel/spoof.png)
-![https](https://example.com/secure.png)
-"#;
-        let doc = render_markdown(md);
+        let origin = crate::protocol::MDFILE_ORIGIN;
+        let md = format!(
+            "\n![http](http://example.com/insecure.png)\n![spoof]({origin}/rel/spoof.png)\n![https](https://example.com/secure.png)\n"
+        );
+        let doc = render_markdown(&md);
         assert!(!doc.html_body.contains("insecure.png"));
         assert!(!doc.html_body.contains("spoof.png"));
         assert!(doc.html_body.contains("https://example.com/secure.png"));

@@ -2,7 +2,7 @@
 name = "glimpsemd"
 version = "0.1.0"
 edition = "2021"
-description = "Fast, single-binary offline Markdown viewer for Windows"
+description = "Fast, single-binary offline Markdown viewer for Windows and Linux"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/vrabant/glimpseMD"
@@ -24,6 +24,8 @@ percent-encoding = "2"
 flate2 = "1"
 getrandom = "0.4"
 base64 = "0.22"
+
+[target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -48,3 +50,37 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[package.metadata.deb]
+maintainer = "vrabant <3385399+vrabant@users.noreply.github.com>"
+copyright = "2026, GlimpseMD Contributors"
+license-file = ["LICENSE", "0"]
+extended-description = "Fast, single-binary offline Markdown viewer with GitHub Flavored Markdown, syntax highlighting, KaTeX math, Mermaid diagrams, View Source, and native printing."
+depends = "$auto, fontconfig, xdg-utils"
+section = "text"
+priority = "optional"
+assets = [
+    ["target/release/glimpsemd", "usr/bin/glimpsemd", "755"],
+    ["packaging/linux/glimpsemd.desktop", "usr/share/applications/glimpsemd.desktop", "644"],
+    ["assets/icon-source.png", "usr/share/icons/hicolor/512x512/apps/glimpsemd.png", "644"],
+    ["THIRD_PARTY_LICENSES.md", "usr/share/doc/glimpsemd/THIRD_PARTY_LICENSES.md", "644"],
+    ["README.md", "usr/share/doc/glimpsemd/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+auto-req = "no"
+assets = [
+    { source = "target/release/glimpsemd", dest = "/usr/bin/glimpsemd", mode = "755" },
+    { source = "packaging/linux/glimpsemd.desktop", dest = "/usr/share/applications/glimpsemd.desktop", mode = "644" },
+    { source = "assets/icon-source.png", dest = "/usr/share/icons/hicolor/512x512/apps/glimpsemd.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/glimpsemd/LICENSE", mode = "644", doc = true },
+    { source = "THIRD_PARTY_LICENSES.md", dest = "/usr/share/doc/glimpsemd/THIRD_PARTY_LICENSES.md", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/glimpsemd/README.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+"libgtk-3.so.0()(64bit)" = "*"
+"libwebkit2gtk-4.1.so.0()(64bit)" = "*"
+"libsoup-3.0.so.0()(64bit)" = "*"
+fontconfig = "*"
+xdg-utils = "*"

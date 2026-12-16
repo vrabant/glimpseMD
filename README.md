@@ -1,8 +1,8 @@
 # GlimpseMD
 
-**A fast, single-binary Windows Markdown viewer written in Rust.**
+**A fast, single-binary offline Markdown viewer for Windows and Linux written in Rust.**
 
-Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File Explorer with full offline CommonMark/GFM fidelity, syntax highlighting, LaTeX math, Mermaid diagrams, View Source, and clean print-to-PDF output—in a single **~7 MB** portable executable with zero Electron or Node.js runtime overhead.
+Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from your file manager with full offline CommonMark/GFM fidelity, syntax highlighting, LaTeX math, Mermaid diagrams, View Source, and clean print-to-PDF output—in a single **~7 MB** portable binary with zero Electron or Node.js runtime overhead.
 
 ## Screenshots
 
@@ -12,7 +12,7 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File E
 
 ## Highlights
 
-- **Single Portable Executable (~7 MB):** Pure Rust backend (`tao`, `wry`, `comrak`, `syntect` + `two-face`, `ammonia`, `notify`, DirectWrite) using Windows' built-in Microsoft Edge WebView2 runtime. Supports Windows x64 and ARM64.
+- **Single Portable Binary (~7 MB):** Pure Rust backend (`tao`, `wry`, `comrak`, `syntect` + `two-face`, `ammonia`, `notify`, DirectWrite on Windows / Fontconfig on Linux) using WebView2 on Windows and WebKitGTK 4.1 on Linux. Supports x64 and ARM64 on both Windows and Linux.
 - **100% Offline & Zero Telemetry:** KaTeX (`0.16.21`, including WOFF2 fonts) and Mermaid (`11.12.0`) are embedded in the binary and injected lazily only when a document uses math or diagrams. No background network calls.
 - **Full Modern Markdown Fidelity:**
   - CommonMark + GFM tables, read-only task lists, strikethrough, autolinks, footnotes, superscript/subscript, description lists, heading anchors, and YAML frontmatter (collapsible metadata strip).
@@ -20,8 +20,8 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File E
   - GitHub Alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) with inline SVG icons.
   - Benign raw HTML (`<details>`, `<table>`, `<picture>`, `<kbd>`, `<sub>`, `<sup>`, inline `<svg>`) preserved; smart punctuation off by default.
 - **Reader-First UX:**
-  - True-black Dark mode, crisp Light mode, Windows `System` theme syncing (titlebar via `DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 11 Mica backdrop, CSS, syntax palette, Mermaid, and WebView2 `PreferredColorScheme`), plus 12 built-in themes (`Default`, `Catppuccin`, `Dracula`, `GitHub`, `Gruvbox`, `High Contrast`, `Nord`, `One Dark`, `Paper`, `Sepia`, `Solarized`, `Tokyo Night`) or custom `.css` files in `%APPDATA%\GlimpseMD\themes\`.
-  - Optional **Tabbed View** (single-instance Named Pipe forwarding when **Open files in tabs** is enabled, toggleable back to separate windows, plus `--new-window`).
+  - True-black Dark mode, crisp Light mode, OS `System` theme syncing (titlebar/Mica on Windows, `gsettings`/GTK theme on Linux, CSS, syntax palette, Mermaid, and WebView), plus 12 built-in themes (`Default`, `Catppuccin`, `Dracula`, `GitHub`, `Gruvbox`, `High Contrast`, `Nord`, `One Dark`, `Paper`, `Sepia`, `Solarized`, `Tokyo Night`) or custom `.css` files in `%APPDATA%\GlimpseMD\themes\` (Windows) or `~/.config/GlimpseMD/themes/` (Linux).
+  - Optional **Tabbed View** (single-instance Named Pipe on Windows / `0600` Unix domain socket on Linux when **Open files in tabs** is enabled, toggleable back to separate windows, plus `--new-window`).
   - **Always-on-Top** window pin (`Ctrl+Shift+P`).
   - Drag-resizable **Sidebar** (persisted width `180`–`520` px) with **Outline / TOC** (`h1`–`h4`, independent `10`–`20` px font size, active-section scroll-spy, clickable `#` anchor links) and filterable **Workspace Files** tree (`Ctrl+Shift+E`, scoped to `.git` root or current folder).
   - Keyboard-first **Command Palette** (`Ctrl+K`) to jump to document headings (`#`), open workspace/recent files, switch color themes (`@`), or run commands (`>`).
@@ -32,7 +32,7 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File E
   - Live **auto-reload** on disk changes (including atomic editor temp-file renames) plus `Ctrl+R` / `F5` manual reload.
   - **Export Standalone HTML…** (self-contained `.html` with inlined active theme & syntax styles) and **Print / Save as PDF** via Edge Print Preview with Force Light (ink-friendly) mode, independent print font scale, `@page` margin presets, code-line wrapping, and frontmatter toggle.
   - Lightweight **About** dialog with an opt-in **Check for Updates…** button (zero background/startup network requests).
-- **No-UAC Windows Integration:** Per-user `HKCU\Software\Classes` registration for `.md`, `.markdown`, `.mdown`, and `.mkd`, plus `--register` / `--unregister` CLI flags.
+- **No-Admin Desktop Integration:** Per-user `HKCU\Software\Classes` registration on Windows and XDG `.desktop` + `xdg-mime` registration (`~/.local/share/applications/glimpsemd.desktop`) on Linux for `.md`, `.markdown`, `.mdown`, and `.mkd`, plus `--register` / `--unregister` CLI flags.
 
 ---
 
@@ -53,6 +53,8 @@ Opening untrusted READMEs and downloaded `.md` files should be safe by default:
 ## Installation & Usage
 
 ### Portable Binary
+
+#### Windows
 1. Download `glimpsemd-windows-x64.exe` (or `glimpsemd-windows-arm64.exe` for Windows ARM64) from [GitHub Releases](https://github.com/vrabant/glimpseMD/releases) (rename to `glimpsemd.exe` if desired).
 2. Run it directly, drop any `.md` file onto the window, or launch from a terminal:
    ```powershell
@@ -64,15 +66,35 @@ Opening untrusted READMEs and downloaded `.md` files should be safe by default:
    glimpsemd.exe --unregister
    ```
 
-### Winget (once published)
+#### Linux
+Download packages or portable archives for `x64` (`amd64` / `x86_64`) or `arm64` (`aarch64`) from [GitHub Releases](https://github.com/vrabant/glimpseMD/releases):
+
+- **Debian / Ubuntu (`.deb`):** Automatically installs GTK 3 / WebKitGTK 4.1 dependencies, the desktop entry, and icon:
+  ```bash
+  sudo apt install ./glimpsemd-linux-x64.deb
+  ```
+- **Fedora / RHEL / openSUSE (`.rpm`):**
+  ```bash
+  sudo dnf install ./glimpsemd-linux-x64.rpm
+  ```
+- **Portable Archive (`.tar.gz`):**
+  1. Ensure WebKitGTK 4.1, GTK 3, and Fontconfig are installed (e.g., on Debian/Ubuntu: `sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 fontconfig`).
+  2. Extract `glimpsemd-linux-x64.tar.gz` (or `glimpsemd-linux-arm64.tar.gz`) and place `glimpsemd` on your `PATH` (e.g., `~/.local/bin/glimpsemd`).
+  3. To register per-user Markdown MIME types (`~/.local/share/applications/glimpsemd.desktop`), toggle **Default Markdown Viewer** under **File → Preferences… → Desktop**, or run:
+     ```bash
+     glimpsemd --register
+     glimpsemd --unregister
+     ```
+
+### Winget (Windows, once published)
 ```powershell
 winget install GlimpseMD.GlimpseMD
 ```
 
 ### Data Locations
-- Settings & recent files: `%APPDATA%\GlimpseMD\config.toml` (updated atomically across concurrent windows)
-- Custom themes & CSS overrides: `%APPDATA%\GlimpseMD\themes\*.css` and `%APPDATA%\GlimpseMD\custom.css`
-- Edge WebView2 profile cache: `%LOCALAPPDATA%\GlimpseMD\WebView2`
+- Settings & recent files: `%APPDATA%\GlimpseMD\config.toml` (Windows) / `~/.config/GlimpseMD/config.toml` (Linux)
+- Custom themes & CSS overrides: `%APPDATA%\GlimpseMD\themes\*.css` and `custom.css` (Windows) / `~/.config/GlimpseMD/themes/*.css` and `custom.css` (Linux)
+- WebView profile cache: `%LOCALAPPDATA%\GlimpseMD\WebView2` (Windows) / `~/.local/share/GlimpseMD/WebKit` (Linux)
 
 ---
 
@@ -105,7 +127,8 @@ winget install GlimpseMD.GlimpseMD
 
 ## Building from Source
 
-**Requirements:** Windows 10/11 (`x86_64-pc-windows-msvc`), Rust toolchain, Visual Studio 2022 C++ Build Tools (including `rc.exe` from the Windows SDK), and Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11).
+### Windows
+**Requirements:** Windows 10/11 (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`), Rust toolchain, Visual Studio 2022 C++ Build Tools (including `rc.exe` from the Windows SDK), and Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11).
 
 ```powershell
 # Optional: refresh vendored KaTeX & Mermaid assets or regenerate assets/icon.ico
@@ -118,6 +141,25 @@ cargo build --release
 ```
 
 The release binary is output to `target\release\glimpsemd.exe`.
+
+### Linux
+**Requirements:** Stable Rust toolchain plus GTK 3, WebKitGTK 4.1, libsoup 3, pkg-config, and Fontconfig:
+
+```bash
+# Debian / Ubuntu
+sudo apt update && sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev pkg-config fontconfig
+
+# Fedora
+sudo dnf install -y gtk3-devel webkit2gtk4.1-devel libsoup3-devel pkgconf-pkg-config fontconfig
+
+# Arch
+sudo pacman -S --needed gtk3 webkit2gtk-4.1 libsoup3 pkgconf fontconfig
+
+cargo test
+cargo build --release
+```
+
+The release binary is output to `target/release/glimpsemd`.
 
 ---
 

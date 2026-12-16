@@ -1,8 +1,10 @@
+#[cfg(target_os = "windows")]
+use crate::app_state::to_wry_theme;
 use crate::app_state::{
     apply_window_appearance, effective_theme_str, load_document_into_state,
     open_external_with_policy, open_path_in_background_tab, open_path_in_new_tab, read_state,
     reload_current_file, save_window_geometry, show_unc_blocked_dialog, step_history,
-    sync_window_for_active_tab, to_wry_theme, write_state, HistoryStatePayload, LinkPreviewPayload,
+    sync_window_for_active_tab, write_state, HistoryStatePayload, LinkPreviewPayload,
     LoadDocOptions, SharedDocState, UserEvent,
 };
 use glimpsemd::config;
@@ -20,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tao::event_loop::{ControlFlow, EventLoopProxy};
 use tao::window::Fullscreen;
+#[cfg(target_os = "windows")]
 use wry::WebViewExtWindows;
 
 pub struct IpcContext<'a> {
@@ -185,12 +188,13 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                 };
                 if let Some((version, frag, scroll)) = nav_opt {
                     sync_window_for_active_tab(ctx.shared, ctx.watcher, ctx.window);
+                    let mdapp = protocol::MDAPP_ORIGIN;
                     let url = match frag.filter(|f| !f.is_empty()) {
-                        Some(f) => format!("http://mdapp.localhost/doc?v={version}#{f}"),
+                        Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
                         None if scroll > 0 => {
-                            format!("http://mdapp.localhost/doc?v={version}&scroll={scroll}")
+                            format!("{mdapp}/doc?v={version}&scroll={scroll}")
                         }
-                        None => format!("http://mdapp.localhost/doc?v={version}"),
+                        None => format!("{mdapp}/doc?v={version}"),
                     };
                     let _ = ctx.webview.load_url(&url);
                 }
@@ -207,12 +211,13 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                     (version, tab.pending_fragment.take(), tab.scroll_y)
                 };
                 sync_window_for_active_tab(ctx.shared, ctx.watcher, ctx.window);
+                let mdapp = protocol::MDAPP_ORIGIN;
                 let url = match frag.filter(|f| !f.is_empty()) {
-                    Some(f) => format!("http://mdapp.localhost/doc?v={version}#{f}"),
+                    Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
                     None if scroll > 0 => {
-                        format!("http://mdapp.localhost/doc?v={version}&scroll={scroll}")
+                        format!("{mdapp}/doc?v={version}&scroll={scroll}")
                     }
-                    None => format!("http://mdapp.localhost/doc?v={version}"),
+                    None => format!("{mdapp}/doc?v={version}"),
                 };
                 let _ = ctx.webview.load_url(&url);
             }
@@ -234,7 +239,7 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
             sync_window_for_active_tab(ctx.shared, ctx.watcher, ctx.window);
             let _ = ctx
                 .webview
-                .load_url(&format!("http://mdapp.localhost/doc?v={version}"));
+                .load_url(&format!("{}/doc?v={version}", protocol::MDAPP_ORIGIN));
         }
         "navigate_link" => {
             if let Some(href) = val.get("href").and_then(|v| v.as_str()) {
@@ -647,7 +652,10 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                     };
                     let bg = apply_window_appearance(ctx.hwnd, &cfg_snapshot, sys_dark);
                     let _ = ctx.webview.set_background_color((bg.0, bg.1, bg.2, 255));
+                    #[cfg(target_os = "windows")]
                     let _ = ctx.webview.set_theme(to_wry_theme(theme_mode));
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = theme_mode;
                     ctx.window.set_always_on_top(pinned);
                     if tabs_on && !*ctx.pipe_listener_started && !ctx.force_new_window {
                         start_pipe_listener(ctx.pipe_name, ctx.proxy.clone());
@@ -659,9 +667,10 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                         );
                     }
                     if let Some(ver) = csp_changed_ver {
-                        let _ = ctx
-                            .webview
-                            .load_url(&format!("http://mdapp.localhost/doc?v={ver}&preserve=1"));
+                        let _ = ctx.webview.load_url(&format!(
+                            "{}/doc?v={ver}&preserve=1",
+                            protocol::MDAPP_ORIGIN
+                        ));
                     }
                 }
             }
