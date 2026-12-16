@@ -15,6 +15,7 @@ use glimpsemd::updater;
 use glimpsemd::util;
 use glimpsemd::watcher::FileWatcher;
 use glimpsemd::windows_assoc;
+use glimpsemd::workspace;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tao::event_loop::{ControlFlow, EventLoopProxy};
@@ -117,6 +118,45 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                     },
                 ) {
                     let _ = ctx.webview.load_url(&url);
+                }
+            }
+        }
+        "open_path_new_tab" => {
+            if let Some(p) = val.get("path").and_then(|v| v.as_str()) {
+                let path = PathBuf::from(p);
+                if protocol::is_unc_path_str(p) || !protocol::is_markdown_path(&path) {
+                    return;
+                }
+                let background = val
+                    .get("background")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let from_scroll = val
+                    .get("from_scroll_y")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.clamp(0, i32::MAX as i64) as i32);
+                if background {
+                    open_path_in_background_tab(
+                        ctx.shared,
+                        ctx.config_path,
+                        ctx.webview,
+                        &path,
+                        None,
+                    );
+                } else {
+                    open_path_in_new_tab(
+                        ctx.shared,
+                        ctx.config_path,
+                        ctx.watcher,
+                        ctx.window,
+                        ctx.webview,
+                        &path,
+                        LoadDocOptions {
+                            fragment: None,
+                            scroll_y: from_scroll,
+                            push_history: true,
+                        },
+                    );
                 }
             }
         }
@@ -667,6 +707,24 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
             let _ = ctx.webview.evaluate_script(&format!(
                 "window.__glimpsemdFonts && window.__glimpsemdFonts({json});"
             ));
+        }
+        "list_workspace_files" => {
+            let scan_params = {
+                let st = read_state(ctx.shared);
+                let tab = st.active_tab();
+                tab.doc_dir
+                    .clone()
+                    .map(|dir| (dir, tab.git_root.clone(), st.doc_version))
+            };
+            if let Some((dir, git_root, ver)) = scan_params {
+                let tx = ctx.proxy.clone();
+                let _ = std::thread::Builder::new()
+                    .name("glimpsemd-workspace-scan".to_string())
+                    .spawn(move || {
+                        let tree = workspace::scan_workspace(&dir, git_root.as_deref());
+                        let _ = tx.send_event(UserEvent::WorkspaceTreeReady(ver, tree));
+                    });
+            }
         }
         "toggle_fullscreen" => {
             if ctx.window.fullscreen().is_some() {

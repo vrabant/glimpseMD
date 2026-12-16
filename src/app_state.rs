@@ -7,6 +7,7 @@ use glimpsemd::updater::UpdateCheckResult;
 use glimpsemd::util;
 use glimpsemd::watcher::FileWatcher;
 use glimpsemd::windows_assoc;
+use glimpsemd::workspace::WorkspaceTree;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -20,6 +21,7 @@ pub enum UserEvent {
     DragHover(bool),
     ExternalOpen(Option<PathBuf>),
     UpdateCheckDone(UpdateCheckResult),
+    WorkspaceTreeReady(u64, WorkspaceTree),
     ShowWindow,
 }
 

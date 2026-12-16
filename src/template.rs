@@ -208,7 +208,8 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
   <div id="tab-bar" class="hidden" role="tablist" aria-label="Open documents"></div>
   <div id="find-bar" class="hidden" role="search"></div>
   <div id="workspace">
-    <aside id="toc-sidebar" class="{toc_class}" aria-label="Table of Contents"></aside>
+    <aside id="toc-sidebar" class="{toc_class}" aria-label="Sidebar"></aside>
+    <div id="sidebar-resizer" class="{toc_class}" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-controls="toc-sidebar" aria-valuemin="180" aria-valuemax="520" aria-valuenow="{toc_width}" tabindex="0"></div>
     <main id="reader-pane" tabindex="-1">
       <div id="doc-wrapper">
         <div id="doc-stats" class="hidden" aria-label="Document info"></div>
@@ -223,6 +224,7 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
   <div id="lightbox" class="hidden" aria-modal="true" role="dialog" aria-label="Image and diagram viewer"></div>
   <div id="about-modal" class="hidden" aria-modal="true" role="dialog" aria-label="About GlimpseMD"></div>
   <div id="prefs-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Preferences"></div>
+  <div id="palette-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Command Palette"></div>
   <div id="drop-overlay" class="hidden" aria-hidden="true">
     <div class="drop-card">Drop Markdown file to open</div>
   </div>
@@ -244,6 +246,7 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
             "toolbar-hidden"
         },
         toc_class = if ctx.config.toc_open { "" } else { "closed" },
+        toc_width = ctx.config.toc_width,
         doc_html = ctx.doc.html_body,
     );
 
@@ -302,6 +305,7 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
   <div id="context-menu" class="popover hidden" role="menu" aria-label="Context menu"></div>
   <div id="about-modal" class="hidden" aria-modal="true" role="dialog" aria-label="About GlimpseMD"></div>
   <div id="prefs-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Preferences"></div>
+  <div id="palette-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Command Palette"></div>
   <div id="drop-overlay" class="hidden" aria-hidden="true">
     <div class="drop-card">Drop Markdown file to open</div>
   </div>
@@ -545,6 +549,14 @@ mod tests {
         assert!(page
             .html
             .contains(r#"<div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>"#));
+        assert!(page.html.contains(r#"id="sidebar-resizer""#));
+        assert!(page.html.contains(
+            r#"role="separator" aria-orientation="vertical" aria-label="Resize sidebar""#
+        ));
+        assert!(page.html.contains(r#"aria-valuenow="250""#));
+        assert!(page
+            .html
+            .contains(r#"id="palette-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Command Palette""#));
 
         let empty = render_empty_state_page(&EmptyPageContext {
             config: &cfg,
@@ -556,6 +568,9 @@ mod tests {
         assert!(empty
             .html
             .contains(r#"<main id="empty-state" tabindex="-1">"#));
+        assert!(empty
+            .html
+            .contains(r#"id="palette-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Command Palette""#));
         assert!(empty
             .html
             .contains(r#"<div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>"#));

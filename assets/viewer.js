@@ -22,6 +22,11 @@
   let hoveredHref = null;
   let hoveredAnchorEl = null;
   let announceTimer = 0;
+  let workspaceTree = null;
+  let workspaceLoaded = false;
+  let workspaceLoading = false;
+  const wsExpandedDirs = new Set();
+  let wsFilterQuery = "";
   const linkPreviewCache = new Map();
 
   const MODAL_BACKGROUND_IDS = [
@@ -33,7 +38,7 @@
     "empty-state",
     "popover-root",
   ];
-  const MODAL_IDS = ["lightbox", "about-modal", "prefs-modal"];
+  const MODAL_IDS = ["lightbox", "about-modal", "prefs-modal", "palette-modal"];
 
   function prefersReducedMotion() {
     return (
@@ -151,7 +156,7 @@
     }
   }
 
-  function deactivateModal(modalEl) {
+  function deactivateModal(modalEl, restoreFocus = true) {
     if (activeModalEl === modalEl) {
       if (activeModalKeyHandler) {
         document.removeEventListener("keydown", activeModalKeyHandler, true);
@@ -167,7 +172,9 @@
     if (!stillOpen && modalReturnFocus) {
       const target = modalReturnFocus;
       modalReturnFocus = null;
-      restoreFocusTarget(target);
+      if (restoreFocus) {
+        restoreFocusTarget(target);
+      }
     }
   }
 
@@ -266,6 +273,7 @@
     html.style.setProperty("--code-font", codeFontCss(cfg.code_font));
     html.style.setProperty("--base-font-size", `${cfg.base_font_size || 16}px`);
     html.style.setProperty("--toc-font-size", `${cfg.toc_font_size || 13}px`);
+    html.style.setProperty("--sidebar-width", `${cfg.toc_width || 250}px`);
     html.style.setProperty("--reading-width", readingWidthCss(cfg.reading_width));
     html.style.setProperty("--zoom-scale", String((cfg.zoom_percent || 100) / 100));
     html.style.setProperty("--print-font-scale", String((print.font_scale || 100) / 100));
@@ -280,17 +288,23 @@
 
     document.body.classList.toggle("toolbar-hidden", !cfg.toolbar_visible);
 
+    const isSidebarClosed = !cfg.toc_open || state.is_empty;
     const tocSidebar = document.getElementById("toc-sidebar");
     if (tocSidebar) {
       const closingWithFocus =
-        (!cfg.toc_open || state.is_empty) &&
+        isSidebarClosed &&
         document.activeElement instanceof HTMLElement &&
         tocSidebar.contains(document.activeElement);
-      tocSidebar.classList.toggle("closed", !cfg.toc_open || state.is_empty);
+      tocSidebar.classList.toggle("closed", isSidebarClosed);
       if (closingWithFocus) {
         const fallback = document.getElementById("btn-toc") || safeFocusFallback();
         restoreFocusTarget(fallback);
       }
+    }
+    const resizer = document.getElementById("sidebar-resizer");
+    if (resizer) {
+      resizer.classList.toggle("closed", isSidebarClosed);
+      resizer.setAttribute("aria-valuenow", String(cfg.toc_width || 250));
     }
   }
 
@@ -306,6 +320,8 @@
     state.config.zoom_percent = Math.max(50, Math.min(300, state.config.zoom_percent || 100));
     state.config.base_font_size = Math.max(12, Math.min(24, state.config.base_font_size || 16));
     state.config.toc_font_size = Math.max(10, Math.min(20, state.config.toc_font_size || 13));
+    state.config.toc_width = Math.max(180, Math.min(520, state.config.toc_width || 250));
+    state.config.sidebar_tab = state.config.sidebar_tab === "files" ? "files" : "outline";
     if (state.config.print) {
       state.config.print.font_scale = Math.max(50, Math.min(200, state.config.print.font_scale || 100));
     }
@@ -318,6 +334,9 @@
     }
     renderToolbar();
     renderTabBar();
+    if (!state.is_empty && patch.sidebar_tab !== undefined) {
+      renderToc();
+    }
     if (shouldReRenderPopovers && activePopover) {
       openPopover(activePopover.kind, activePopover.anchorId);
     }
@@ -393,7 +412,12 @@
     on("btn-back", () => navigateHistory("back"));
     on("btn-fwd", () => navigateHistory("forward"));
     on("btn-reload", () => triggerManualReload());
-    on("btn-toc", () => toggleToc());
+    on("btn-toc", () => {
+      if (state.is_empty) return;
+      const next = !state.config.toc_open;
+      updateConfig({ toc_open: next });
+      announce(next ? "Sidebar shown" : "Sidebar hidden");
+    });
     on("btn-source", () => toggleSourceView());
     on("btn-zoom-out", () => stepZoom(-10));
     on("btn-zoom-in", () => stepZoom(10));
@@ -558,11 +582,98 @@
     announce(`Theme mode: ${label}`);
   }
 
-  function toggleToc() {
+  function requestWorkspaceFiles(force = false) {
     if (state.is_empty) return;
-    const next = !state.config.toc_open;
-    updateConfig({ toc_open: next });
-    announce(next ? "Outline shown" : "Outline hidden");
+    if (!force && (workspaceLoading || workspaceLoaded)) return;
+    workspaceLoading = true;
+    postIpc("list_workspace_files");
+  }
+
+  function toggleSidebarTab(tabName) {
+    if (state.is_empty) return;
+    const curTab = state.config.sidebar_tab === "files" ? "files" : "outline";
+    if (!state.config.toc_open || curTab !== tabName) {
+      updateConfig({ toc_open: true, sidebar_tab: tabName });
+      if (tabName === "files") {
+        requestWorkspaceFiles();
+        announce("Workspace files shown");
+      } else {
+        announce("Outline shown");
+      }
+    } else {
+      updateConfig({ toc_open: false });
+      announce(tabName === "files" ? "Workspace files hidden" : "Outline hidden");
+    }
+  }
+
+  function toggleToc() {
+    toggleSidebarTab("outline");
+  }
+
+  function toggleFilesSidebar() {
+    toggleSidebarTab("files");
+  }
+
+  function wireSidebarResizer() {
+    const resizer = document.getElementById("sidebar-resizer");
+    const sidebar = document.getElementById("toc-sidebar");
+    if (!resizer || !sidebar) return;
+
+    const maxAllowedWidth = () =>
+      Math.min(520, Math.max(180, window.innerWidth - 260));
+
+    const applyLiveWidth = (w) => {
+      const clamped = Math.round(Math.max(180, Math.min(maxAllowedWidth(), w)));
+      document.documentElement.style.setProperty("--sidebar-width", `${clamped}px`);
+      resizer.setAttribute("aria-valuenow", String(clamped));
+      return clamped;
+    };
+
+    resizer.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || sidebar.classList.contains("closed")) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = sidebar.getBoundingClientRect().width || state.config.toc_width || 250;
+      let latestWidth = Math.round(startWidth);
+      resizer.classList.add("dragging");
+      document.body.classList.add("sidebar-resizing");
+
+      const onMove = (ev) => {
+        latestWidth = applyLiveWidth(startWidth + (ev.clientX - startX));
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        resizer.classList.remove("dragging");
+        document.body.classList.remove("sidebar-resizing");
+        updateConfig({ toc_width: latestWidth });
+        announce(`Sidebar width ${latestWidth}px`);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    resizer.addEventListener("dblclick", () => {
+      updateConfig({ toc_width: 250 });
+      announce("Sidebar width reset to 250px");
+    });
+
+    resizer.addEventListener("keydown", (e) => {
+      if (sidebar.classList.contains("closed")) return;
+      const cur = state.config.toc_width || 250;
+      let next = null;
+      if (e.key === "ArrowLeft") next = Math.max(180, cur - 16);
+      else if (e.key === "ArrowRight") next = Math.min(maxAllowedWidth(), cur + 16);
+      else if (e.key === "Home") next = 180;
+      else if (e.key === "End") next = maxAllowedWidth();
+      else if (e.key === "Enter") next = 250;
+      if (next !== null) {
+        e.preventDefault();
+        updateConfig({ toc_width: next });
+        announce(`Sidebar width ${next}px`);
+      }
+    });
   }
 
   function toggleAlwaysOnTop() {
@@ -801,17 +912,29 @@
 
     if (kind === "menu_view") {
       const cfg = state.config;
+      const curSbTab = cfg.sidebar_tab === "files" ? "files" : "outline";
+      const outlineOn = cfg.toc_open && curSbTab === "outline";
+      const filesOn = cfg.toc_open && curSbTab === "files";
       const modeLabel =
         cfg.theme === "light" ? "Light" : cfg.theme === "dark" ? "Dark" : "System";
       pop.innerHTML = `
+        <button class="menu-item" id="vm-palette" type="button" role="menuitem" aria-keyshortcuts="Control+K">
+          <span>Command Palette…</span>
+          <span class="menu-shortcut" aria-hidden="true">Ctrl+K</span>
+        </button>
+        <div class="menu-divider" role="separator"></div>
         ${!state.is_empty ? `
           <button class="menu-item" id="vm-source" type="button" role="menuitemcheckbox" aria-checked="${sourceMode ? "true" : "false"}" aria-keyshortcuts="Control+U">
             <span>${sourceMode ? "View Rendered ✓" : "View Source"}</span>
             <span class="menu-shortcut" aria-hidden="true">Ctrl+U</span>
           </button>
-          <button class="menu-item" id="vm-toc" type="button" role="menuitemcheckbox" aria-checked="${cfg.toc_open ? "true" : "false"}" aria-keyshortcuts="Control+Shift+O">
+          <button class="menu-item" id="vm-toc" type="button" role="menuitemcheckbox" aria-checked="${outlineOn ? "true" : "false"}" aria-keyshortcuts="Control+Shift+O">
             <span>Outline / TOC</span>
-            <span class="menu-shortcut" aria-hidden="true">${cfg.toc_open ? "On ✓" : "Ctrl+Shift+O"}</span>
+            <span class="menu-shortcut" aria-hidden="true">${outlineOn ? "On ✓" : "Ctrl+Shift+O"}</span>
+          </button>
+          <button class="menu-item" id="vm-files" type="button" role="menuitemcheckbox" aria-checked="${filesOn ? "true" : "false"}" aria-keyshortcuts="Control+Shift+E">
+            <span>Workspace Files</span>
+            <span class="menu-shortcut" aria-hidden="true">${filesOn ? "On ✓" : "Ctrl+Shift+E"}</span>
           </button>
           <div class="menu-divider" role="separator"></div>
         ` : ""}
@@ -832,6 +955,10 @@
       `;
       finalizeMenu("View menu");
 
+      pop.querySelector("#vm-palette")?.addEventListener("click", () => {
+        closePopover(true);
+        openCommandPalette();
+      });
       pop.querySelector("#vm-source")?.addEventListener("click", () => {
         closePopover();
         toggleSourceView();
@@ -839,6 +966,10 @@
       pop.querySelector("#vm-toc")?.addEventListener("click", () => {
         closePopover();
         toggleToc();
+      });
+      pop.querySelector("#vm-files")?.addEventListener("click", () => {
+        closePopover();
+        toggleFilesSidebar();
       });
       pop.querySelector("#vm-zoom-in")?.addEventListener("click", () => stepZoom(10));
       pop.querySelector("#vm-zoom-out")?.addEventListener("click", () => stepZoom(-10));
@@ -864,12 +995,22 @@
     }
   }
 
-  function renderToc() {
-    const sidebar = document.getElementById("toc-sidebar");
-    if (!sidebar) return;
+  function flattenWorkspaceFiles(nodes, out = []) {
+    if (!Array.isArray(nodes)) return out;
+    nodes.forEach((n) => {
+      if (n.kind === "file") {
+        out.push(n);
+      } else if (n.kind === "dir" && Array.isArray(n.children)) {
+        flattenWorkspaceFiles(n.children, out);
+      }
+    });
+    return out;
+  }
+
+  function renderOutlineInto(panel) {
     const items = state.toc || [];
     if (items.length === 0) {
-      sidebar.innerHTML = `<div class="toc-header" aria-hidden="true">Outline</div><div class="toc-empty">No headings</div>`;
+      panel.innerHTML = `<div class="toc-empty">No headings</div>`;
       return;
     }
 
@@ -906,10 +1047,10 @@
       stack[stack.length - 1].ul.appendChild(li);
     });
 
-    sidebar.innerHTML = `<div class="toc-header" aria-hidden="true">Outline</div>`;
-    sidebar.appendChild(rootUl);
+    panel.innerHTML = "";
+    panel.appendChild(rootUl);
 
-    const tocButtons = Array.from(sidebar.querySelectorAll(".toc-item"));
+    const tocButtons = Array.from(panel.querySelectorAll(".toc-item"));
     tocButtons.forEach((btn, idx) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-id");
@@ -935,6 +1076,270 @@
       });
     });
     updateTocScrollSpy();
+  }
+
+  function renderWorkspaceTreeList(container) {
+    if (!container) return;
+    if (workspaceLoading && !workspaceLoaded) {
+      container.innerHTML = `<div class="ws-empty">Scanning workspace…</div>`;
+      return;
+    }
+    if (!workspaceTree || !Array.isArray(workspaceTree.nodes) || workspaceTree.nodes.length === 0) {
+      container.innerHTML = `<div class="ws-empty">No Markdown files found in this folder.</div>`;
+      return;
+    }
+
+    const curPathLower = (state.file_path || "").toLowerCase();
+    const filter = wsFilterQuery.trim().toLowerCase();
+
+    if (filter) {
+      const allFiles = flattenWorkspaceFiles(workspaceTree.nodes);
+      const matches = allFiles.filter(
+        (f) => f.rel_path.toLowerCase().includes(filter) || f.name.toLowerCase().includes(filter)
+      );
+      if (matches.length === 0) {
+        container.innerHTML = `<div class="ws-empty">No matching Markdown files.</div>`;
+        return;
+      }
+      const ul = document.createElement("ul");
+      ul.className = "ws-tree";
+      ul.setAttribute("role", "tree");
+      ul.setAttribute("aria-label", "Filtered workspace files");
+      matches.forEach((f) => {
+        const isCurrent = f.path.toLowerCase() === curPathLower;
+        const slashIdx = f.rel_path.lastIndexOf("/");
+        const dirLabel = slashIdx >= 0 ? f.rel_path.slice(0, slashIdx) : "";
+        const li = document.createElement("li");
+        li.setAttribute("role", "none");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `ws-item ws-file ${isCurrent ? "active" : ""}`;
+        btn.setAttribute("role", "treeitem");
+        btn.setAttribute("data-ws-path", f.path);
+        if (isCurrent) btn.setAttribute("aria-current", "page");
+        btn.title = f.rel_path;
+        btn.innerHTML = `<span class="ws-item-label">${escapeHtml(f.name)}</span>${dirLabel ? `<span class="ws-item-sub">${escapeHtml(dirLabel)}</span>` : ""}`;
+        li.appendChild(btn);
+        ul.appendChild(li);
+      });
+      container.innerHTML = "";
+      container.appendChild(ul);
+    } else {
+      const buildBranch = (nodes, depth) => {
+        const ul = document.createElement("ul");
+        ul.className = "ws-tree";
+        ul.setAttribute("role", depth === 0 ? "tree" : "group");
+        if (depth === 0) ul.setAttribute("aria-label", "Workspace Markdown files");
+
+        nodes.forEach((node) => {
+          const li = document.createElement("li");
+          li.setAttribute("role", "none");
+          if (node.kind === "dir") {
+            const expanded = wsExpandedDirs.has(node.rel_path);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "ws-item ws-dir";
+            btn.setAttribute("role", "treeitem");
+            btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+            btn.setAttribute("data-ws-dir", node.rel_path);
+            btn.style.paddingLeft = `${8 + depth * 14}px`;
+            btn.title = node.rel_path;
+            btn.innerHTML = `<span class="ws-chevron" aria-hidden="true">${expanded ? "▾" : "▸"}</span><span class="ws-item-label">${escapeHtml(node.name)}</span>`;
+            li.appendChild(btn);
+            if (expanded && Array.isArray(node.children) && node.children.length > 0) {
+              li.appendChild(buildBranch(node.children, depth + 1));
+            }
+          } else {
+            const isCurrent = node.path.toLowerCase() === curPathLower;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `ws-item ws-file ${isCurrent ? "active" : ""}`;
+            btn.setAttribute("role", "treeitem");
+            btn.setAttribute("data-ws-path", node.path);
+            btn.style.paddingLeft = `${25 + depth * 14}px`;
+            if (isCurrent) btn.setAttribute("aria-current", "page");
+            btn.title = node.rel_path;
+            btn.innerHTML = `<span class="ws-item-label">${escapeHtml(node.name)}</span>`;
+            li.appendChild(btn);
+          }
+          ul.appendChild(li);
+        });
+        return ul;
+      };
+
+      container.innerHTML = "";
+      container.appendChild(buildBranch(workspaceTree.nodes, 0));
+      if (workspaceTree.truncated) {
+        const note = document.createElement("div");
+        note.className = "ws-truncated";
+        note.textContent = `Showing first ${workspaceTree.total_files} Markdown files.`;
+        container.appendChild(note);
+      }
+    }
+
+    const treeItems = Array.from(container.querySelectorAll(".ws-item"));
+    treeItems.forEach((btn, idx) => {
+      const dirRel = btn.getAttribute("data-ws-dir");
+      const filePath = btn.getAttribute("data-ws-path");
+      if (dirRel) {
+        btn.addEventListener("click", () => {
+          if (wsExpandedDirs.has(dirRel)) wsExpandedDirs.delete(dirRel);
+          else wsExpandedDirs.add(dirRel);
+          renderWorkspaceTreeList(container);
+          container.querySelector(`.ws-dir[data-ws-dir="${CSS.escape(dirRel)}"]`)?.focus();
+        });
+      } else if (filePath) {
+        btn.addEventListener("click", (e) => {
+          if (e.ctrlKey || e.metaKey) {
+            postIpc("open_path_new_tab", {
+              path: filePath,
+              background: state.config.open_middle_click_in_background !== false,
+              from_scroll_y: currentScrollY(),
+            });
+          } else {
+            postIpc("open_path", { path: filePath });
+          }
+        });
+        btn.addEventListener("auxclick", (e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            postIpc("open_path_new_tab", {
+              path: filePath,
+              background: state.config.open_middle_click_in_background !== false,
+              from_scroll_y: currentScrollY(),
+            });
+          }
+        });
+      }
+
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          treeItems[(idx + 1) % treeItems.length]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          treeItems[(idx - 1 + treeItems.length) % treeItems.length]?.focus();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          treeItems[0]?.focus();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          treeItems[treeItems.length - 1]?.focus();
+        } else if (e.key === "ArrowRight" && dirRel) {
+          e.preventDefault();
+          if (!wsExpandedDirs.has(dirRel)) {
+            wsExpandedDirs.add(dirRel);
+            renderWorkspaceTreeList(container);
+            container.querySelector(`.ws-dir[data-ws-dir="${CSS.escape(dirRel)}"]`)?.focus();
+          } else {
+            treeItems[idx + 1]?.focus();
+          }
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          if (dirRel && wsExpandedDirs.has(dirRel)) {
+            wsExpandedDirs.delete(dirRel);
+            renderWorkspaceTreeList(container);
+            container.querySelector(`.ws-dir[data-ws-dir="${CSS.escape(dirRel)}"]`)?.focus();
+          } else {
+            const parentGroup = btn.closest('ul[role="group"]');
+            const parentDirBtn = parentGroup?.previousElementSibling;
+            if (parentDirBtn && parentDirBtn.classList.contains("ws-dir")) {
+              parentDirBtn.focus();
+            }
+          }
+        }
+      });
+    });
+  }
+
+  function renderFilesInto(panel) {
+    if (!workspaceLoaded && !workspaceLoading) {
+      requestWorkspaceFiles();
+    }
+    const rootName = workspaceTree?.root_name || "Workspace";
+    const badgeHtml = workspaceTree?.is_git_root ? `<span class="ws-badge">git</span>` : "";
+    panel.innerHTML = `
+      <div class="ws-header">
+        <span class="ws-root-name" id="ws-root-name" title="${escapeHtml(workspaceTree?.root_path || "")}">
+          <span>${escapeHtml(rootName)}</span>${badgeHtml}
+        </span>
+        <button class="tb-btn" id="ws-refresh" type="button" title="Refresh Workspace Files" aria-label="Refresh workspace files">${ICONS.reload}</button>
+      </div>
+      <div class="ws-filter-wrap">
+        <input class="ws-filter-input" id="ws-filter" type="search" placeholder="Filter files…" aria-label="Filter workspace files" value="${escapeHtml(wsFilterQuery)}">
+      </div>
+      <div id="ws-tree-container"></div>
+    `;
+
+    panel.querySelector("#ws-refresh")?.addEventListener("click", () => {
+      workspaceLoaded = false;
+      requestWorkspaceFiles(true);
+      renderWorkspaceTreeList(panel.querySelector("#ws-tree-container"));
+    });
+    const filterInput = panel.querySelector("#ws-filter");
+    filterInput?.addEventListener("input", () => {
+      wsFilterQuery = filterInput.value;
+      renderWorkspaceTreeList(panel.querySelector("#ws-tree-container"));
+    });
+
+    renderWorkspaceTreeList(panel.querySelector("#ws-tree-container"));
+  }
+
+  function renderToc() {
+    const sidebar = document.getElementById("toc-sidebar");
+    if (!sidebar) return;
+    const activeFocusId =
+      document.activeElement instanceof HTMLElement && sidebar.contains(document.activeElement)
+        ? document.activeElement.id
+        : null;
+    const tab = state.config.sidebar_tab === "files" ? "files" : "outline";
+
+    sidebar.innerHTML = `
+      <div class="sidebar-tabs" role="tablist" aria-label="Sidebar views">
+        <button class="sidebar-tab-btn ${tab === "outline" ? "active" : ""}" id="sb-tab-outline" type="button" role="tab" aria-selected="${tab === "outline" ? "true" : "false"}" aria-controls="sidebar-panel" tabindex="${tab === "outline" ? "0" : "-1"}">Outline</button>
+        <button class="sidebar-tab-btn ${tab === "files" ? "active" : ""}" id="sb-tab-files" type="button" role="tab" aria-selected="${tab === "files" ? "true" : "false"}" aria-controls="sidebar-panel" tabindex="${tab === "files" ? "0" : "-1"}">Files</button>
+      </div>
+      <div class="sidebar-panel" id="sidebar-panel" role="tabpanel" aria-labelledby="${tab === "outline" ? "sb-tab-outline" : "sb-tab-files"}"></div>
+    `;
+
+    const tabBtns = [
+      sidebar.querySelector("#sb-tab-outline"),
+      sidebar.querySelector("#sb-tab-files"),
+    ];
+    tabBtns.forEach((btn, idx) => {
+      if (!btn) return;
+      const targetTab = btn.id === "sb-tab-files" ? "files" : "outline";
+      btn.addEventListener("click", () => {
+        if ((state.config.sidebar_tab || "outline") !== targetTab) {
+          updateConfig({ sidebar_tab: targetTab });
+          if (targetTab === "files") requestWorkspaceFiles();
+        }
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          const other = tabBtns[(idx + 1) % 2];
+          if (!other) return;
+          const nextTab = other.id === "sb-tab-files" ? "files" : "outline";
+          updateConfig({ sidebar_tab: nextTab });
+          if (nextTab === "files") requestWorkspaceFiles();
+          document.getElementById(other.id)?.focus({ preventScroll: true });
+        }
+      });
+    });
+
+    const panel = sidebar.querySelector("#sidebar-panel");
+    if (panel) {
+      if (tab === "files") {
+        renderFilesInto(panel);
+      } else {
+        renderOutlineInto(panel);
+      }
+    }
+
+    if (activeFocusId === "sb-tab-outline" || activeFocusId === "sb-tab-files") {
+      sidebar.querySelector(`#${activeFocusId}`)?.focus({ preventScroll: true });
+    }
   }
 
   function formatReadingStats() {
@@ -977,17 +1382,18 @@
       }
     }
 
+    const scrollHost = sidebar.querySelector("#sidebar-panel") || sidebar;
     sidebar.querySelectorAll(".toc-item").forEach((btn) => {
       const isMatch = btn.getAttribute("data-id") === activeId;
       btn.classList.toggle("active", isMatch);
       if (isMatch) {
         btn.setAttribute("aria-current", "location");
-        const sRect = sidebar.getBoundingClientRect();
+        const sRect = scrollHost.getBoundingClientRect();
         const bRect = btn.getBoundingClientRect();
         if (bRect.top < sRect.top + 8) {
-          sidebar.scrollTop = Math.max(0, sidebar.scrollTop + (bRect.top - sRect.top) - 8);
+          scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + (bRect.top - sRect.top) - 8);
         } else if (bRect.bottom > sRect.bottom - 8) {
-          sidebar.scrollTop += (bRect.bottom - sRect.bottom) + 8;
+          scrollHost.scrollTop += (bRect.bottom - sRect.bottom) + 8;
         }
       } else {
         btn.removeAttribute("aria-current");
@@ -2666,6 +3072,454 @@
     }
   };
 
+  let paletteSelectedIndex = 0;
+  let paletteFilteredItems = [];
+
+  function closeCommandPalette(restoreFocus = true) {
+    const modal = document.getElementById("palette-modal");
+    if (!modal) return;
+    const wasOpen = !modal.classList.contains("hidden");
+    modal.classList.add("hidden");
+    modal.innerHTML = "";
+    paletteFilteredItems = [];
+    paletteSelectedIndex = 0;
+    if (wasOpen) deactivateModal(modal, restoreFocus);
+  }
+
+  function scorePaletteMatch(query, title, sub = "") {
+    if (!query) return 1;
+    const q = query.toLowerCase();
+    const t = title.toLowerCase();
+    const s = sub.toLowerCase();
+    if (t === q) return 1000;
+    if (t.startsWith(q)) return 800 - t.length;
+    if (t.includes(` ${q}`) || t.includes(`/${q}`) || t.includes(`-${q}`)) return 650 - t.length;
+    if (t.includes(q)) return 500 - t.indexOf(q);
+    if (s.includes(q)) return 320 - s.indexOf(q);
+    // Ordered subsequence fuzzy match against title + sub
+    const hay = `${t} ${s}`;
+    let qi = 0;
+    let span = 0;
+    for (let i = 0; i < hay.length && qi < q.length; i++) {
+      if (hay[i] === q[qi]) {
+        qi++;
+      } else if (qi > 0) {
+        span++;
+      }
+    }
+    if (qi === q.length) {
+      return Math.max(10, 200 - span);
+    }
+    return 0;
+  }
+
+  function buildPaletteItems(rawQuery) {
+    const trimmed = rawQuery.trim();
+    let mode = "all";
+    let query = trimmed;
+    if (trimmed.startsWith("#")) {
+      mode = "headings";
+      query = trimmed.slice(1).trim();
+    } else if (trimmed.startsWith("@")) {
+      mode = "themes";
+      query = trimmed.slice(1).trim();
+    } else if (trimmed.startsWith(">")) {
+      mode = "commands";
+      query = trimmed.slice(1).trim();
+    }
+
+    const candidates = [];
+    const cfg = state.config;
+    const tabs = state.tabs || [];
+
+    if (!state.is_empty && (mode === "all" || mode === "headings")) {
+      (state.toc || []).forEach((h) => {
+        candidates.push({
+          badge: `H${h.level}`,
+          title: h.text,
+          sub: `#${h.id}`,
+          kind: "heading",
+          run: () => {
+            if (sourceMode) toggleSourceView(false);
+            postIpc("push_anchor", { fragment: h.id, from_scroll_y: currentScrollY() });
+            closeCommandPalette(false);
+            scrollToAnchor(h.id, true, true);
+          },
+        });
+      });
+    }
+
+    const seenFilePaths = new Set();
+    if (!state.is_empty && workspaceTree && Array.isArray(workspaceTree.nodes) && mode === "all") {
+      flattenWorkspaceFiles(workspaceTree.nodes).forEach((f) => {
+        seenFilePaths.add(f.path.toLowerCase());
+        candidates.push({
+          badge: "File",
+          title: f.name,
+          sub: f.rel_path,
+          kind: "file",
+          run: (newTab) => {
+            closeCommandPalette(false);
+            if (newTab) {
+              postIpc("open_path_new_tab", {
+                path: f.path,
+                background: cfg.open_middle_click_in_background !== false,
+                from_scroll_y: currentScrollY(),
+              });
+            } else {
+              postIpc("open_path", { path: f.path });
+            }
+          },
+        });
+      });
+    }
+
+    if (mode === "all") {
+      (cfg.recent_files || []).forEach((p) => {
+        if (seenFilePaths.has(p.toLowerCase())) return;
+        const name = p.split(/[\\/]/).pop() || p;
+        candidates.push({
+          badge: "Recent",
+          title: name,
+          sub: p,
+          kind: "file",
+          run: (newTab) => {
+            closeCommandPalette(false);
+            if (newTab) {
+              postIpc("open_path_new_tab", {
+                path: p,
+                background: cfg.open_middle_click_in_background !== false,
+                from_scroll_y: currentScrollY(),
+              });
+            } else {
+              postIpc("open_path", { path: p });
+            }
+          },
+        });
+      });
+    }
+
+    if (mode === "all" || mode === "commands") {
+      const cmds = [
+        {
+          title: "Open File…",
+          sub: "Ctrl+O",
+          restoreFocus: true,
+          fn: () => postIpc("open_file_dialog"),
+        },
+        {
+          title: "New Tab",
+          sub: "Ctrl+T",
+          restoreFocus: false,
+          fn: () => postIpc("new_tab", { from_scroll_y: currentScrollY() }),
+        },
+      ];
+      if (tabs.length >= 2) {
+        const active = tabs.find((t) => t.active);
+        if (active) {
+          cmds.push({
+            title: "Close Active Tab",
+            sub: "Ctrl+W",
+            restoreFocus: false,
+            fn: () => postIpc("close_tab", { id: active.id }),
+          });
+        }
+      }
+      if (!state.is_empty) {
+        cmds.push(
+          {
+            title: "Toggle Outline / TOC",
+            sub: "Ctrl+Shift+O",
+            restoreFocus: true,
+            fn: () => toggleToc(),
+          },
+          {
+            title: "Toggle Workspace Files",
+            sub: "Ctrl+Shift+E",
+            restoreFocus: true,
+            fn: () => toggleFilesSidebar(),
+          },
+          {
+            title: sourceMode ? "View Rendered Document" : "View Source",
+            sub: "Ctrl+U",
+            restoreFocus: true,
+            fn: () => toggleSourceView(),
+          },
+          {
+            title: "Find in Page…",
+            sub: "Ctrl+F",
+            restoreFocus: false,
+            fn: () => openFindBar(),
+          },
+          {
+            title: "Reload Document",
+            sub: "Ctrl+R",
+            restoreFocus: true,
+            fn: () => triggerManualReload(),
+          },
+          {
+            title: "Export Standalone HTML…",
+            sub: "HTML file",
+            restoreFocus: true,
+            fn: () => postIpc("export_html"),
+          },
+          {
+            title: "Print / Save as PDF…",
+            sub: "Ctrl+P",
+            restoreFocus: true,
+            fn: () => setTimeout(() => triggerPrint(), 30),
+          }
+        );
+      }
+      cmds.push(
+        {
+          title: "Cycle Theme Mode (System / Light / Dark)",
+          sub: "Ctrl+Shift+T",
+          restoreFocus: true,
+          fn: () => cycleTheme(),
+        },
+        {
+          title: "Toggle Always on Top",
+          sub: "Ctrl+Shift+P",
+          restoreFocus: true,
+          fn: () => toggleAlwaysOnTop(),
+        },
+        {
+          title: "Zoom In",
+          sub: "Ctrl+=",
+          restoreFocus: true,
+          fn: () => stepZoom(10),
+        },
+        {
+          title: "Zoom Out",
+          sub: "Ctrl+-",
+          restoreFocus: true,
+          fn: () => stepZoom(-10),
+        },
+        {
+          title: "Reset Zoom (100%)",
+          sub: "Ctrl+0",
+          restoreFocus: true,
+          fn: () => resetZoom(),
+        },
+        {
+          title: cfg.toolbar_visible ? "Hide Toolbar" : "Show Toolbar",
+          sub: "Ctrl+B",
+          restoreFocus: true,
+          fn: () => {
+            const next = !state.config.toolbar_visible;
+            updateConfig({ toolbar_visible: next });
+            announce(next ? "Toolbar shown" : "Toolbar hidden");
+          },
+        },
+        {
+          title: "Toggle Fullscreen",
+          sub: "F11",
+          restoreFocus: true,
+          fn: () => postIpc("toggle_fullscreen"),
+        },
+        {
+          title: "Preferences…",
+          sub: "Ctrl+,",
+          restoreFocus: false,
+          fn: () => openPrefsModal(),
+        },
+        {
+          title: "About GlimpseMD",
+          sub: "Version & updates",
+          restoreFocus: false,
+          fn: () => openAboutModal(),
+        }
+      );
+
+      cmds.forEach((c) => {
+        candidates.push({
+          badge: "Cmd",
+          title: c.title,
+          sub: c.sub,
+          kind: "command",
+          run: () => {
+            closeCommandPalette(c.restoreFocus);
+            c.fn();
+          },
+        });
+      });
+    }
+
+    if (mode === "all" || mode === "themes") {
+      const themesList = (state.themes && state.themes.length > 0)
+        ? state.themes
+        : [{ id: "default", name: "Default", is_user: false }];
+      themesList.forEach((t) => {
+        const active = (cfg.color_theme || "default") === t.id;
+        candidates.push({
+          badge: "Theme",
+          title: `Theme: ${t.name}`,
+          sub: active ? "Active" : t.id,
+          kind: "theme",
+          run: () => {
+            const themeLink = document.getElementById("theme-css");
+            if (themeLink) {
+              themeLink.href = `http://mdapp.localhost/theme.css?id=${encodeURIComponent(t.id)}&v=${Date.now()}`;
+            }
+            updateConfig({ color_theme: t.id });
+            if (state.has_mermaid) {
+              setTimeout(() => renderMermaid(), 60);
+            }
+            closeCommandPalette(true);
+            announce(`Color theme: ${t.name}`);
+          },
+        });
+      });
+    }
+
+    const scored = [];
+    candidates.forEach((item) => {
+      const score = scorePaletteMatch(query, item.title, item.sub);
+      if (score > 0) {
+        scored.push({ item, score });
+      }
+    });
+    if (query) {
+      scored.sort((a, b) => b.score - a.score);
+    }
+    return scored.slice(0, 50).map((s) => s.item);
+  }
+
+  function renderPaletteResults() {
+    const modal = document.getElementById("palette-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    const input = modal.querySelector("#palette-input");
+    const list = modal.querySelector("#palette-list");
+    const status = modal.querySelector("#palette-status");
+    if (!input || !list) return;
+
+    paletteFilteredItems = buildPaletteItems(input.value);
+    if (paletteSelectedIndex >= paletteFilteredItems.length) {
+      paletteSelectedIndex = 0;
+    }
+
+    if (paletteFilteredItems.length === 0) {
+      list.innerHTML = `<div class="palette-empty">No matching results.</div>`;
+      input.removeAttribute("aria-activedescendant");
+      if (status) status.textContent = "No matching results";
+      return;
+    }
+
+    list.innerHTML = paletteFilteredItems
+      .map((item, idx) => {
+        const selected = idx === paletteSelectedIndex;
+        return `<button class="palette-item ${selected ? "selected" : ""}" id="pal-opt-${idx}" type="button" role="option" aria-selected="${selected ? "true" : "false"}" data-pal-idx="${idx}">
+          <span class="palette-item-main">
+            <span class="palette-badge">${escapeHtml(item.badge)}</span>
+            <span class="palette-title">${escapeHtml(item.title)}</span>
+          </span>
+          ${item.sub ? `<span class="palette-sub">${escapeHtml(item.sub)}</span>` : ""}
+        </button>`;
+      })
+      .join("");
+
+    const activeOpt = list.querySelector(`#pal-opt-${paletteSelectedIndex}`);
+    if (activeOpt) {
+      input.setAttribute("aria-activedescendant", activeOpt.id);
+      activeOpt.scrollIntoView({ block: "nearest" });
+    }
+    if (status) {
+      status.textContent = `${paletteFilteredItems.length} ${paletteFilteredItems.length === 1 ? "result" : "results"}`;
+    }
+
+    list.querySelectorAll(".palette-item").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const idx = Number(btn.getAttribute("data-pal-idx"));
+        const item = paletteFilteredItems[idx];
+        if (item) item.run(e.ctrlKey || e.metaKey);
+      });
+    });
+  }
+
+  function updatePaletteSelection(nextIdx) {
+    const modal = document.getElementById("palette-modal");
+    if (!modal || paletteFilteredItems.length === 0) return;
+    paletteSelectedIndex =
+      ((nextIdx % paletteFilteredItems.length) + paletteFilteredItems.length) %
+      paletteFilteredItems.length;
+    const input = modal.querySelector("#palette-input");
+    const list = modal.querySelector("#palette-list");
+    if (!list) return;
+    list.querySelectorAll(".palette-item").forEach((el, idx) => {
+      const sel = idx === paletteSelectedIndex;
+      el.classList.toggle("selected", sel);
+      el.setAttribute("aria-selected", sel ? "true" : "false");
+    });
+    const activeOpt = list.querySelector(`#pal-opt-${paletteSelectedIndex}`);
+    if (activeOpt) {
+      input?.setAttribute("aria-activedescendant", activeOpt.id);
+      activeOpt.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function openCommandPalette(initialPrefix = "") {
+    const modal = document.getElementById("palette-modal");
+    if (!modal) return;
+    closePopover();
+    closeContextMenu();
+    hideLinkPreview();
+
+    if (!state.is_empty && !workspaceLoaded && !workspaceLoading) {
+      requestWorkspaceFiles();
+    }
+
+    paletteSelectedIndex = 0;
+    modal.innerHTML = `
+      <div class="palette-card">
+        <div class="palette-input-wrap">
+          <input id="palette-input" type="text" placeholder="Type to search headings, files, themes, or commands…" value="${escapeHtml(initialPrefix)}" autocomplete="off" spellcheck="false" role="combobox" aria-label="Command palette" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
+          <div class="palette-hint" aria-hidden="true">
+            <span><code>#</code> headings</span>
+            <span><code>@</code> themes</span>
+            <span><code>&gt;</code> commands</span>
+            <span><code>Ctrl+Enter</code> open file in new tab</span>
+          </div>
+        </div>
+        <div class="palette-list" id="palette-list" role="listbox" aria-label="Command palette results"></div>
+        <div class="sr-only" id="palette-status" role="status" aria-live="polite" aria-atomic="true"></div>
+      </div>
+    `;
+    modal.classList.remove("hidden");
+
+    modal.onclick = (e) => {
+      if (e.target === modal) closeCommandPalette(true);
+    };
+
+    const input = modal.querySelector("#palette-input");
+    input?.addEventListener("input", () => {
+      paletteSelectedIndex = 0;
+      renderPaletteResults();
+    });
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        updatePaletteSelection(paletteSelectedIndex + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        updatePaletteSelection(paletteSelectedIndex - 1);
+      } else if (e.key === "PageDown") {
+        e.preventDefault();
+        updatePaletteSelection(paletteSelectedIndex + 8);
+      } else if (e.key === "PageUp") {
+        e.preventDefault();
+        updatePaletteSelection(paletteSelectedIndex - 8);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const chosen = paletteFilteredItems[paletteSelectedIndex];
+        if (chosen) chosen.run(e.ctrlKey || e.metaKey);
+      }
+    });
+
+    renderPaletteResults();
+    activateModal(modal, "#palette-input");
+  }
+
   function wireShortcuts() {
     document.addEventListener("click", () => {
       closePopover();
@@ -2677,6 +3531,11 @@
       const key = e.key.toLowerCase();
 
       if (e.key === "Escape") {
+        const palette = document.getElementById("palette-modal");
+        if (palette && !palette.classList.contains("hidden")) {
+          closeCommandPalette(true);
+          return;
+        }
         const prefs = document.getElementById("prefs-modal");
         if (prefs && !prefs.classList.contains("hidden")) {
           closePrefsModal();
@@ -2737,9 +3596,24 @@
         }
         return;
       }
+      if (ctrl && !e.shiftKey && key === "k") {
+        e.preventDefault();
+        const palette = document.getElementById("palette-modal");
+        if (palette && !palette.classList.contains("hidden")) {
+          closeCommandPalette(true);
+        } else {
+          openCommandPalette();
+        }
+        return;
+      }
       if (ctrl && e.shiftKey && key === "o") {
         e.preventDefault();
         toggleToc();
+        return;
+      }
+      if (ctrl && e.shiftKey && key === "e") {
+        e.preventDefault();
+        toggleFilesSidebar();
         return;
       }
       if (ctrl && !e.shiftKey && key === "u") {
@@ -2958,6 +3832,49 @@
     }
   };
 
+  window.__glimpsemdWorkspaceTree = (tree) => {
+    workspaceTree = tree;
+    workspaceLoaded = true;
+    workspaceLoading = false;
+
+    if (tree && tree.root_path && state.file_path) {
+      const rootLower = tree.root_path.replace(/[\\/]+$/, "").toLowerCase();
+      const fileLower = state.file_path.toLowerCase();
+      if (fileLower.startsWith(rootLower)) {
+        const rel = state.file_path
+          .slice(tree.root_path.length)
+          .replace(/^[\\/]+/, "")
+          .replace(/\\/g, "/");
+        const parts = rel.split("/");
+        let acc = "";
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          wsExpandedDirs.add(acc);
+        }
+      }
+    }
+
+    if (!state.is_empty && (state.config.sidebar_tab || "outline") === "files") {
+      const rootEl = document.getElementById("ws-root-name");
+      if (rootEl && tree) {
+        const badgeHtml = tree.is_git_root ? `<span class="ws-badge">git</span>` : "";
+        rootEl.title = tree.root_path || "";
+        rootEl.innerHTML = `<span>${escapeHtml(tree.root_name || "Workspace")}</span>${badgeHtml}`;
+      }
+      const treeContainer = document.getElementById("ws-tree-container");
+      if (treeContainer) {
+        renderWorkspaceTreeList(treeContainer);
+      } else {
+        renderToc();
+      }
+    }
+
+    const palette = document.getElementById("palette-modal");
+    if (palette && !palette.classList.contains("hidden")) {
+      renderPaletteResults();
+    }
+  };
+
   window.__glimpsemdRecentFiles = (list) => {
     state.config.recent_files = Array.isArray(list) ? list : [];
     if (state.is_empty) {
@@ -3028,6 +3945,7 @@
   renderTabBar();
   wireShortcuts();
   wireContextMenu();
+  wireSidebarResizer();
   document.getElementById("skip-link")?.addEventListener("click", (e) => {
     e.preventDefault();
     const pane = document.getElementById("reader-pane");

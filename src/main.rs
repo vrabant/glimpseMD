@@ -420,6 +420,14 @@ fn main() {
                     "window.__glimpsemdUpdateResult && window.__glimpsemdUpdateResult({json});"
                 ));
             }
+            Event::UserEvent(UserEvent::WorkspaceTreeReady(ver, tree)) => {
+                if read_state(&shared).doc_version == ver {
+                    let json = glimpsemd::template::safe_json_for_script_tag(&tree);
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__glimpsemdWorkspaceTree && window.__glimpsemdWorkspaceTree({json});"
+                    ));
+                }
+            }
             Event::UserEvent(UserEvent::FileChanged(changed_path)) => {
                 let clean_changed = util::strip_verbatim(&changed_path);
                 let is_current = {

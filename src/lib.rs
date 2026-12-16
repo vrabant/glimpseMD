@@ -10,3 +10,4 @@ pub mod updater;
 pub mod util;
 pub mod watcher;
 pub mod windows_assoc;
+pub mod workspace;

@@ -72,6 +72,14 @@ impl Default for PrintConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarTab {
+    #[default]
+    Outline,
+    Files,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -86,6 +94,8 @@ pub struct AppConfig {
     pub source_wrap: bool,
     pub toolbar_visible: bool,
     pub toc_open: bool,
+    pub toc_width: u32,
+    pub sidebar_tab: SidebarTab,
     pub open_in_tabs: bool,
     pub open_middle_click_in_background: bool,
     pub always_show_tab_bar: bool,
@@ -119,6 +129,8 @@ impl Default for AppConfig {
             source_wrap: true,
             toolbar_visible: true,
             toc_open: false,
+            toc_width: 250,
+            sidebar_tab: SidebarTab::Outline,
             open_in_tabs: true,
             open_middle_click_in_background: true,
             always_show_tab_bar: false,
@@ -148,6 +160,7 @@ impl AppConfig {
         self.zoom_percent = self.zoom_percent.clamp(50, 300);
         self.base_font_size = self.base_font_size.clamp(12, 24);
         self.toc_font_size = self.toc_font_size.clamp(10, 20);
+        self.toc_width = self.toc_width.clamp(180, 520);
         self.allowed_file_extensions =
             crate::protocol::sanitize_allowed_extensions(&self.allowed_file_extensions);
         self.print.font_scale = self.print.font_scale.clamp(50, 200);
@@ -228,6 +241,16 @@ impl AppConfig {
         }
         if let Some(v) = obj.get("toc_open").and_then(|v| v.as_bool()) {
             self.toc_open = v;
+        }
+        if let Some(v) = obj.get("toc_width").and_then(|v| v.as_u64()) {
+            self.toc_width = v.min(u32::MAX as u64) as u32;
+        }
+        if let Some(v) = obj.get("sidebar_tab").and_then(|v| v.as_str()) {
+            match v {
+                "outline" => self.sidebar_tab = SidebarTab::Outline,
+                "files" => self.sidebar_tab = SidebarTab::Files,
+                _ => {}
+            }
         }
         if let Some(v) = obj.get("color_theme").and_then(|v| v.as_str()) {
             let clean = crate::themes::sanitize_theme_id(v);
@@ -441,6 +464,8 @@ mod tests {
         assert_eq!(cfg.reading_width.css_value(), "860px");
         assert!(cfg.toolbar_visible);
         assert!(!cfg.toc_open);
+        assert_eq!(cfg.toc_width, 250);
+        assert_eq!(cfg.sidebar_tab, SidebarTab::Outline);
         assert!(cfg.open_in_tabs);
         assert!(cfg.open_middle_click_in_background);
         assert!(!cfg.always_show_tab_bar);
@@ -467,6 +492,7 @@ mod tests {
             "zoom_percent": 999,
             "base_font_size": 4,
             "toc_font_size": 4,
+            "toc_width": 50,
             "print": {
                 "font_scale": 10
             }
@@ -474,12 +500,14 @@ mod tests {
         assert_eq!(cfg.zoom_percent, 300);
         assert_eq!(cfg.base_font_size, 12);
         assert_eq!(cfg.toc_font_size, 10);
+        assert_eq!(cfg.toc_width, 180);
         assert_eq!(cfg.print.font_scale, 50);
 
         cfg.apply_json_patch(&serde_json::json!({
             "zoom_percent": 20,
             "base_font_size": 99,
             "toc_font_size": 99,
+            "toc_width": 999,
             "print": {
                 "font_scale": 400
             }
@@ -487,6 +515,7 @@ mod tests {
         assert_eq!(cfg.zoom_percent, 50);
         assert_eq!(cfg.base_font_size, 24);
         assert_eq!(cfg.toc_font_size, 20);
+        assert_eq!(cfg.toc_width, 520);
         assert_eq!(cfg.print.font_scale, 200);
     }
 
@@ -610,6 +639,8 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.apply_json_patch(&serde_json::json!({
             "color_theme": "Nord",
+            "sidebar_tab": "files",
+            "toc_width": 320,
             "open_in_tabs": false,
             "open_middle_click_in_background": false,
             "always_show_tab_bar": true,
@@ -618,6 +649,8 @@ mod tests {
             "match_titlebar_color": false,
         }));
         assert_eq!(cfg.color_theme, "nord");
+        assert_eq!(cfg.sidebar_tab, SidebarTab::Files);
+        assert_eq!(cfg.toc_width, 320);
         assert!(!cfg.open_in_tabs);
         assert!(!cfg.open_middle_click_in_background);
         assert!(cfg.always_show_tab_bar);

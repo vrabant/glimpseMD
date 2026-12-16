@@ -23,7 +23,8 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from Windows File E
   - True-black Dark mode, crisp Light mode, Windows `System` theme syncing (titlebar via `DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 11 Mica backdrop, CSS, syntax palette, Mermaid, and WebView2 `PreferredColorScheme`), plus 12 built-in themes (`Default`, `Catppuccin`, `Dracula`, `GitHub`, `Gruvbox`, `High Contrast`, `Nord`, `One Dark`, `Paper`, `Sepia`, `Solarized`, `Tokyo Night`) or custom `.css` files in `%APPDATA%\GlimpseMD\themes\`.
   - Optional **Tabbed View** (single-instance Named Pipe forwarding when **Open files in tabs** is enabled, toggleable back to separate windows, plus `--new-window`).
   - **Always-on-Top** window pin (`Ctrl+Shift+P`).
-  - Collapsible Outline/TOC sidebar (`h1`–`h4`) with independent font-size sizing (`10`–`20` px), active-section scroll-spy, and clickable `#` anchor links.
+  - Drag-resizable **Sidebar** (persisted width `180`–`520` px) with **Outline / TOC** (`h1`–`h4`, independent `10`–`20` px font size, active-section scroll-spy, clickable `#` anchor links) and filterable **Workspace Files** tree (`Ctrl+Shift+E`, scoped to `.git` root or current folder).
+  - Keyboard-first **Command Palette** (`Ctrl+K`) to jump to document headings (`#`), open workspace/recent files, switch color themes (`@`), or run commands (`>`).
   - Screen-reader and keyboard accessibility support (skip-to-content link, ARIA roles/menus/tabs/live announcements, modal focus trapping, visible `:focus-visible` indicators, and `prefers-reduced-motion` support).
   - Line-numbered **View Source** (`Ctrl+U`) with word-wrap toggle, Copy Raw Markdown, and scroll-position sync.
   - Floating **Find in Page** (`Ctrl+F`) across Rendered and Source views.
@@ -85,7 +86,9 @@ winget install GlimpseMD.GlimpseMD
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch between open tabs |
 | `Ctrl+U` | Toggle View Source |
 | `Ctrl+F` | Find in page |
+| `Ctrl+K` | Open Command Palette (headings, workspace/recent files, themes, commands) |
 | `Ctrl+Shift+O` | Toggle Outline / TOC sidebar |
+| `Ctrl+Shift+E` | Toggle Workspace Files sidebar |
 | `Ctrl+Shift+T` | Cycle Theme (`System` / `Light` / `Dark`) |
 | `Ctrl+Shift+P` | Toggle Always on Top |
 | `Ctrl+B` / `F11` | Toggle toolbar / Fullscreen |
@@ -96,7 +99,7 @@ winget install GlimpseMD.GlimpseMD
 | `Shift+Click` | Open link in a new window |
 | `Ctrl+R` / `F5` | Reload file from disk |
 | `Ctrl+P` | Print / Save as PDF |
-| `Esc` | Close Preferences/About dialog, lightbox, menu, popover, or find bar |
+| `Esc` | Close Command Palette, Preferences/About dialog, lightbox, menu, popover, or find bar |
 
 ---
 
