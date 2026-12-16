@@ -44,11 +44,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Linux packaging tools
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deb,cargo-generate-rpm
-
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2
         with:
