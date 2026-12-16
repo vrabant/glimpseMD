@@ -11,8 +11,8 @@ html[data-theme="light"] {
   --text-muted: #4c566a;
   --border: #d8dee9;
   --border-muted: #e1e6ef;
-  --accent: #5e81ac;
-  --accent-fg: #eceff4;
+  --accent: #3b608c;
+  --accent-fg: #ffffff;
   --code-bg: #e5e9f0;
   --inline-code-bg: rgba(76, 86, 106, 0.15);
   --quote-border: #b8c4d8;
@@ -21,7 +21,7 @@ html[data-theme="light"] {
   --find-bg: #ebcb8b;
   --find-active-bg: #d08770;
   --find-active-fg: #2e3440;
-  --alert-note: #5e81ac;
+  --alert-note: #3b608c;
   --alert-tip: #558859;
   --alert-important: #8f6c9a;
   --alert-warning: #b07c2e;

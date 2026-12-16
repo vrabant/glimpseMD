@@ -3,6 +3,7 @@
   --body-font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   --code-font: "Cascadia Mono", "Consolas", "Courier New", monospace;
   --base-font-size: 16px;
+  --toc-font-size: 13px;
   --reading-width: 860px;
   --zoom-scale: 1;
   --print-font-scale: 1;
@@ -110,6 +111,38 @@ body {
 
 .hidden {
   display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 8px;
+  z-index: 500;
+  padding: 7px 14px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 8px;
 }
 
 #app-root {
@@ -242,14 +275,20 @@ body.toolbar-hidden #toolbar {
 }
 
 #toc-sidebar {
-  width: 250px;
+  width: clamp(240px, calc(185px + var(--toc-font-size) * 5), 340px);
   min-width: 200px;
-  max-width: 320px;
+  max-width: 340px;
   border-right: 1px solid var(--border);
   background: var(--bg-elevated);
   overflow-y: auto;
   padding: 12px 8px;
-  font-size: 13px;
+  font-size: var(--toc-font-size);
+}
+
+ul.toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 #toc-sidebar.closed {
@@ -279,7 +318,7 @@ body.toolbar-hidden #toolbar {
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--toc-font-size);
   line-height: 1.35;
   padding: 4px 8px;
   border-radius: 4px;
@@ -304,7 +343,7 @@ body.toolbar-hidden #toolbar {
 .toc-level-1 { padding-left: 8px; font-weight: 600; }
 .toc-level-2 { padding-left: 20px; }
 .toc-level-3 { padding-left: 32px; color: var(--text-muted); }
-.toc-level-4 { padding-left: 44px; color: var(--text-muted); font-size: 12px; }
+.toc-level-4 { padding-left: 44px; color: var(--text-muted); font-size: calc(var(--toc-font-size) * 0.94); }
 
 #reader-pane {
   flex: 1 1 auto;
@@ -596,6 +635,7 @@ body.toolbar-hidden #toolbar {
 }
 
 .markdown-body pre:hover .code-copy-btn,
+.markdown-body pre:focus-within .code-copy-btn,
 .code-copy-btn:focus {
   opacity: 1;
 }
@@ -1669,7 +1709,7 @@ mark.find-match-active {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-code);
+  font-family: var(--code-font);
   font-size: 12px;
   line-height: 1.45;
   resize: vertical;
@@ -1754,6 +1794,7 @@ mark.find-match-active {
     color: var(--text) !important;
   }
 
+  #skip-link,
   #toolbar,
   #tab-bar,
   #toc-sidebar,
@@ -1803,5 +1844,57 @@ mark.find-match-active {
   pre, blockquote, table, figure, .markdown-alert, .mermaid {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+}
+
+/* Focus indicators & reduced motion */
+.tb-btn:focus-visible,
+.toc-item:focus-visible,
+.tab-item:focus-visible,
+.tab-close:focus-visible,
+.tab-add-btn:focus-visible,
+.menu-item:focus-visible,
+.prefs-nav-btn:focus-visible,
+.seg-btn:focus-visible,
+.about-btn:focus-visible,
+.primary-btn:focus-visible,
+.secondary-btn:focus-visible,
+.link-btn:focus-visible,
+.recent-item:focus-visible,
+.pop-sub-btn:focus-visible,
+.code-copy-btn:focus-visible,
+.markdown-body a:focus-visible,
+.markdown-body summary:focus-visible,
+#frontmatter-bar summary:focus-visible,
+img.zoomable:focus-visible,
+pre.mermaid:focus-visible,
+#reader-pane :is(h1, h2, h3, h4, h5, h6):focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.skip-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#reader-pane:focus,
+#empty-state:focus {
+  outline: none;
+}
+
+#reader-pane:focus-visible,
+#empty-state:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

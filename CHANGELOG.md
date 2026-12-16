@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Independent **Outline / TOC Font Size** setting (`toc_font_size`, `10`–`20` px, default `13` px) under **Preferences → Reading & Fonts**, with proportional sidebar width scaling.
+- Screen-reader and keyboard accessibility enhancements: skip-to-content link, `<main>` landmarks (including standalone HTML export), nested ARIA TOC lists with `aria-current="location"`, ARIA menus/tabs with arrow-key navigation, modal focus trapping with `inert` background handling and focus restoration, `aria-live="polite"` status announcements, labeled preference controls, visible `:focus-visible` indicators, and `prefers-reduced-motion` support.
+
+### Fixed
+- Restored monospace code font (`var(--code-font)`) on the Allowed File Extensions textarea in **Preferences → Security**.
+- Prevented duplicate click listener accumulation in the About modal and preserved focus across toolbar, tab-bar, and Preferences re-renders.
+
 ### Security
 - Prevent DOM clobbering of `#app-state` and UI modal elements by prefixing Markdown HTML `id` attributes with `user-content-` and placing `<script id="app-state">` inside `<head>`.
 - Block UNC and raw device paths (`\\server\share`, `\\?\GLOBALROOT\...`, `\\.\...`) before `std::fs::canonicalize` to prevent outbound SMB/NTLM handshakes.
@@ -17,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent `mdfile://` parent directory fallback from widening to a filesystem drive root outside `.git` repositories.
 
 ### Changed
+- Adjusted secondary/accent colors across 6 built-in themes (`Catppuccin`, `Dracula`, `Nord`, `One Dark`, `Solarized`, `Tokyo Night`) so all 12 built-in themes meet WCAG 2.1 AA (`>= 4.5:1`) contrast in both Light and Dark modes, enforced by `test_all_builtin_themes_integrity`.
+- Renamed built-in `Paper (Sepia)` theme display name to `Paper` (`themes/paper.css`) to avoid confusion with `Sepia`.
 - Refactored `src/main.rs` into focused `app_state`, `server`, and `ipc` modules and consolidated shared Windows/path utilities in `src/util.rs`.
 - Adopted standalone Biome (zero Node.js) for frontend JS/CSS linting and formatting, added `.githooks`, CI checks, Dependabot, and release build-provenance attestation.
 

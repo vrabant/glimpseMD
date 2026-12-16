@@ -81,6 +81,7 @@ pub struct AppConfig {
     pub body_font: String,
     pub code_font: String,
     pub base_font_size: u32,
+    pub toc_font_size: u32,
     pub reading_width: ReadingWidth,
     pub source_wrap: bool,
     pub toolbar_visible: bool,
@@ -113,6 +114,7 @@ impl Default for AppConfig {
             body_font: "System UI".to_string(),
             code_font: "Cascadia Mono".to_string(),
             base_font_size: 16,
+            toc_font_size: 13,
             reading_width: ReadingWidth::Standard,
             source_wrap: true,
             toolbar_visible: true,
@@ -145,6 +147,7 @@ impl AppConfig {
         }
         self.zoom_percent = self.zoom_percent.clamp(50, 300);
         self.base_font_size = self.base_font_size.clamp(12, 24);
+        self.toc_font_size = self.toc_font_size.clamp(10, 20);
         self.allowed_file_extensions =
             crate::protocol::sanitize_allowed_extensions(&self.allowed_file_extensions);
         self.print.font_scale = self.print.font_scale.clamp(50, 200);
@@ -204,6 +207,9 @@ impl AppConfig {
         }
         if let Some(v) = obj.get("base_font_size").and_then(|v| v.as_u64()) {
             self.base_font_size = v.min(u32::MAX as u64) as u32;
+        }
+        if let Some(v) = obj.get("toc_font_size").and_then(|v| v.as_u64()) {
+            self.toc_font_size = v.min(u32::MAX as u64) as u32;
         }
         if let Some(v) = obj.get("reading_width").and_then(|v| v.as_str()) {
             match v {
@@ -430,6 +436,7 @@ mod tests {
         assert_eq!(cfg.body_font, "System UI");
         assert_eq!(cfg.code_font, "Cascadia Mono");
         assert_eq!(cfg.base_font_size, 16);
+        assert_eq!(cfg.toc_font_size, 13);
         assert_eq!(cfg.reading_width, ReadingWidth::Standard);
         assert_eq!(cfg.reading_width.css_value(), "860px");
         assert!(cfg.toolbar_visible);
@@ -459,23 +466,27 @@ mod tests {
         cfg.apply_json_patch(&serde_json::json!({
             "zoom_percent": 999,
             "base_font_size": 4,
+            "toc_font_size": 4,
             "print": {
                 "font_scale": 10
             }
         }));
         assert_eq!(cfg.zoom_percent, 300);
         assert_eq!(cfg.base_font_size, 12);
+        assert_eq!(cfg.toc_font_size, 10);
         assert_eq!(cfg.print.font_scale, 50);
 
         cfg.apply_json_patch(&serde_json::json!({
             "zoom_percent": 20,
             "base_font_size": 99,
+            "toc_font_size": 99,
             "print": {
                 "font_scale": 400
             }
         }));
         assert_eq!(cfg.zoom_percent, 50);
         assert_eq!(cfg.base_font_size, 24);
+        assert_eq!(cfg.toc_font_size, 20);
         assert_eq!(cfg.print.font_scale, 200);
     }
 
@@ -514,6 +525,7 @@ mod tests {
         assert_eq!(partial.theme, ThemeMode::Dark);
         assert_eq!(partial.zoom_percent, 300);
         assert_eq!(partial.base_font_size, 16);
+        assert_eq!(partial.toc_font_size, 13);
     }
 
     #[test]

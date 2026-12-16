@@ -187,7 +187,7 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
     };
 
     let html = format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en" data-theme="{eff_theme}" data-theme-mode="{mode_str}" data-print-force-light="{force_light}" data-print-wrap-code="{wrap_code}" data-print-frontmatter="{inc_fm}" data-empty="false">
 <head>
 <meta charset="utf-8">
@@ -203,12 +203,13 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
 </head>
 <body class="{toolbar_class}">
 <div id="app-root">
+  <a id="skip-link" class="skip-link" href="#reader-pane">Skip to document content</a>
   <header id="toolbar" aria-label="Document toolbar"></header>
   <div id="tab-bar" class="hidden" role="tablist" aria-label="Open documents"></div>
   <div id="find-bar" class="hidden" role="search"></div>
   <div id="workspace">
     <aside id="toc-sidebar" class="{toc_class}" aria-label="Table of Contents"></aside>
-    <main id="reader-pane">
+    <main id="reader-pane" tabindex="-1">
       <div id="doc-wrapper">
         <div id="doc-stats" class="hidden" aria-label="Document info"></div>
         <div id="frontmatter-bar" class="hidden"></div>
@@ -218,20 +219,21 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
     </main>
   </div>
   <div id="popover-root"></div>
-  <div id="context-menu" class="popover hidden" role="menu"></div>
-  <div id="lightbox" class="hidden" aria-modal="true" role="dialog"></div>
+  <div id="context-menu" class="popover hidden" role="menu" aria-label="Context menu"></div>
+  <div id="lightbox" class="hidden" aria-modal="true" role="dialog" aria-label="Image and diagram viewer"></div>
   <div id="about-modal" class="hidden" aria-modal="true" role="dialog" aria-label="About GlimpseMD"></div>
   <div id="prefs-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Preferences"></div>
   <div id="drop-overlay" class="hidden" aria-hidden="true">
     <div class="drop-card">Drop Markdown file to open</div>
   </div>
   <div id="link-preview" class="hidden" aria-hidden="true"></div>
+  <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 </div>
 {katex_js_tag}
 {mermaid_js_tag}
 <script defer nonce="{nonce}" src="http://mdapp.localhost/viewer.js"></script>
 </body>
-</html>"#,
+</html>"##,
         title = escape_html_text(&file_name),
         force_light = ctx.config.print.force_light,
         wrap_code = ctx.config.print.wrap_code,
@@ -280,7 +282,7 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
     let mode_str = theme_mode_str(ctx.config.theme);
 
     let html = format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en" data-theme="{eff_theme}" data-theme-mode="{mode_str}" data-empty="true">
 <head>
 <meta charset="utf-8">
@@ -295,19 +297,20 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
 <div id="app-root">
   <header id="toolbar" aria-label="Toolbar"></header>
   <div id="tab-bar" class="hidden" role="tablist" aria-label="Open documents"></div>
-  <main id="empty-state"></main>
+  <main id="empty-state" tabindex="-1"></main>
   <div id="popover-root"></div>
-  <div id="context-menu" class="popover hidden" role="menu"></div>
+  <div id="context-menu" class="popover hidden" role="menu" aria-label="Context menu"></div>
   <div id="about-modal" class="hidden" aria-modal="true" role="dialog" aria-label="About GlimpseMD"></div>
   <div id="prefs-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Preferences"></div>
   <div id="drop-overlay" class="hidden" aria-hidden="true">
     <div class="drop-card">Drop Markdown file to open</div>
   </div>
   <div id="link-preview" class="hidden" aria-hidden="true"></div>
+  <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 </div>
 <script defer nonce="{nonce}" src="http://mdapp.localhost/viewer.js"></script>
 </body>
-</html>"#
+</html>"##
     );
 
     RenderedPage { html, csp, nonce }
@@ -511,5 +514,50 @@ mod tests {
         assert!(app_state_pos < head_end, "#app-state must be inside <head>");
         assert!(app_state_pos < doc_content_pos);
         assert!(!doc.html_body.contains("id=\"app-state\""));
+    }
+
+    #[test]
+    fn test_accessibility_landmarks_skip_link_and_live_region() {
+        let cfg = AppConfig::default();
+        let path = PathBuf::from(r"C:\docs\a11y.md");
+        let doc = render_markdown("# Heading\n\nBody text.");
+        let page = render_document_page(&DocumentPageContext {
+            doc: &doc,
+            raw_markdown: "# Heading\n\nBody text.",
+            file_path: &path,
+            config: &cfg,
+            system_dark: false,
+            can_back: false,
+            can_forward: false,
+            is_associated: false,
+            tabs: &[],
+            themes: &[],
+        });
+        assert!(page
+            .html
+            .contains(r##"<a id="skip-link" class="skip-link" href="#reader-pane">"##));
+        assert!(page
+            .html
+            .contains(r#"<main id="reader-pane" tabindex="-1">"#));
+        assert!(page
+            .html
+            .contains(r#"id="lightbox" class="hidden" aria-modal="true" role="dialog" aria-label="Image and diagram viewer""#));
+        assert!(page
+            .html
+            .contains(r#"<div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>"#));
+
+        let empty = render_empty_state_page(&EmptyPageContext {
+            config: &cfg,
+            system_dark: false,
+            is_associated: false,
+            tabs: &[],
+            themes: &[],
+        });
+        assert!(empty
+            .html
+            .contains(r#"<main id="empty-state" tabindex="-1">"#));
+        assert!(empty
+            .html
+            .contains(r#"<div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>"#));
     }
 }

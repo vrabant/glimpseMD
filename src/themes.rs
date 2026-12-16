@@ -265,10 +265,10 @@ html, body {{
 </style>
 </head>
 <body>
-<div id="doc-wrapper">
+<main id="doc-wrapper">
   {fm_html}
   <article id="doc-content" class="markdown-body">{body}</article>
-</div>
+</main>
 </body>
 </html>"#,
         body = doc.html_body
@@ -444,6 +444,7 @@ mod tests {
         assert!(html.contains(".sy-"));
         assert!(html.contains("/* user-custom */"));
         assert!(html.contains("Document Metadata (1)"));
+        assert!(html.contains("<main id=\"doc-wrapper\">"));
         assert!(html.contains("Export Title"));
         assert!(!html.contains("http://mdapp.localhost"));
     }
@@ -579,6 +580,56 @@ mod tests {
                 d_bg.is_some() && d_fg.is_some(),
                 "theme {id} dark titlebar colors invalid"
             );
+
+            for (mode, block) in [("light", light_block), ("dark", dark_block)] {
+                let hex = |var: &str| -> (u8, u8, u8) {
+                    let raw = find_css_var_in_block(block, var)
+                        .unwrap_or_else(|| panic!("theme {id} {mode} missing {var}"));
+                    parse_hex_rgb(&raw)
+                        .unwrap_or_else(|| panic!("theme {id} {mode} invalid hex {var}={raw}"))
+                };
+                let bg = hex("--bg");
+                let bg_elev = hex("--bg-elevated");
+                let bg_tb = hex("--bg-toolbar");
+                let text = hex("--text");
+                let muted = hex("--text-muted");
+                let accent = hex("--accent");
+                let accent_fg = hex("--accent-fg");
+
+                for (label, fg_c, bg_c) in [
+                    ("text/bg", text, bg),
+                    ("text/bg-toolbar", text, bg_tb),
+                    ("text-muted/bg", muted, bg),
+                    ("text-muted/bg-elevated", muted, bg_elev),
+                    ("accent/bg", accent, bg),
+                    ("accent-fg/accent", accent_fg, accent),
+                ] {
+                    let ratio = wcag_contrast_ratio(fg_c, bg_c);
+                    assert!(
+                        ratio >= 4.5,
+                        "theme {id} {mode} {label} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
+                    );
+                }
+            }
         }
+    }
+
+    fn srgb_luminance((r, g, b): (u8, u8, u8)) -> f64 {
+        let channel = |v: u8| {
+            let c = v as f64 / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    fn wcag_contrast_ratio(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+        let l1 = srgb_luminance(a);
+        let l2 = srgb_luminance(b);
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
     }
 }

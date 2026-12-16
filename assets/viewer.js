@@ -8,22 +8,177 @@
   const state = JSON.parse(stateEl.textContent || "{}");
   let sourceMode = false;
   let activePopover = null;
+  let popoverReturnAnchorId = null;
+  let popoverReturnFocus = null;
+  let contextMenuReturnFocus = null;
+  let findReturnFocus = null;
+  let modalReturnFocus = null;
+  let activeModalEl = null;
+  let activeModalKeyHandler = null;
   let cachedFonts = null;
   let findMatches = [];
   let findIndex = -1;
   let linkPreviewSeq = 0;
   let hoveredHref = null;
   let hoveredAnchorEl = null;
+  let announceTimer = 0;
   const linkPreviewCache = new Map();
 
+  const MODAL_BACKGROUND_IDS = [
+    "skip-link",
+    "toolbar",
+    "tab-bar",
+    "find-bar",
+    "workspace",
+    "empty-state",
+    "popover-root",
+  ];
+  const MODAL_IDS = ["lightbox", "about-modal", "prefs-modal"];
+
+  function prefersReducedMotion() {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  function announce(message) {
+    const el = document.getElementById("sr-announcer");
+    if (!el || !message) return;
+    if (announceTimer) {
+      clearTimeout(announceTimer);
+      announceTimer = 0;
+    }
+    el.textContent = "";
+    announceTimer = setTimeout(() => {
+      announceTimer = 0;
+      el.textContent = String(message);
+    }, 30);
+  }
+
+  function getFocusableElements(root) {
+    if (!root) return [];
+    const selector =
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(root.querySelectorAll(selector)).filter((el) => {
+      if (el.closest(".hidden")) return false;
+      return el.getClientRects().length > 0;
+    });
+  }
+
+  function syncModalBackgroundInert() {
+    const anyModalOpen = MODAL_IDS.some((id) => {
+      const m = document.getElementById(id);
+      return m && !m.classList.contains("hidden");
+    });
+    MODAL_BACKGROUND_IDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.inert = anyModalOpen;
+      if (anyModalOpen) {
+        el.setAttribute("aria-hidden", "true");
+      } else {
+        el.removeAttribute("aria-hidden");
+      }
+    });
+  }
+
+  function activateModal(modalEl, initialFocusSelector) {
+    if (!modalEl) return;
+    if (!activeModalEl && document.activeElement instanceof HTMLElement) {
+      modalReturnFocus = document.activeElement;
+    }
+    if (activeModalKeyHandler) {
+      document.removeEventListener("keydown", activeModalKeyHandler, true);
+      activeModalKeyHandler = null;
+    }
+    activeModalEl = modalEl;
+    syncModalBackgroundInert();
+
+    activeModalKeyHandler = (e) => {
+      if (e.key !== "Tab" || !activeModalEl || activeModalEl.classList.contains("hidden")) return;
+      const focusables = getFocusableElements(activeModalEl);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const cur = document.activeElement;
+      if (!activeModalEl.contains(cur)) {
+        e.preventDefault();
+        first.focus();
+        return;
+      }
+      if (e.shiftKey && cur === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && cur === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", activeModalKeyHandler, true);
+
+    requestAnimationFrame(() => {
+      if (!activeModalEl || activeModalEl !== modalEl || modalEl.classList.contains("hidden")) {
+        return;
+      }
+      const preferred = initialFocusSelector ? modalEl.querySelector(initialFocusSelector) : null;
+      const target = preferred || getFocusableElements(modalEl)[0];
+      if (target && typeof target.focus === "function") {
+        target.focus();
+      } else {
+        modalEl.setAttribute("tabindex", "-1");
+        modalEl.focus();
+      }
+    });
+  }
+
+  function safeFocusFallback() {
+    return (
+      document.getElementById("reader-pane") ||
+      document.getElementById("empty-state") ||
+      document.body
+    );
+  }
+
+  function restoreFocusTarget(target) {
+    const resolved =
+      target && target.isConnected && target !== document.body ? target : safeFocusFallback();
+    if (resolved && typeof resolved.focus === "function") {
+      resolved.focus({ preventScroll: true });
+    }
+  }
+
+  function deactivateModal(modalEl) {
+    if (activeModalEl === modalEl) {
+      if (activeModalKeyHandler) {
+        document.removeEventListener("keydown", activeModalKeyHandler, true);
+        activeModalKeyHandler = null;
+      }
+      activeModalEl = null;
+    }
+    syncModalBackgroundInert();
+    const stillOpen = MODAL_IDS.some((id) => {
+      const m = document.getElementById(id);
+      return m && !m.classList.contains("hidden");
+    });
+    if (!stillOpen && modalReturnFocus) {
+      const target = modalReturnFocus;
+      modalReturnFocus = null;
+      restoreFocusTarget(target);
+    }
+  }
+
   const ICONS = {
-    back: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M7.78 12.53a.75.75 0 0 1-1.06 0L2.47 8.28a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L4.81 7h7.44a.75.75 0 0 1 0 1.5H4.81l2.97 2.97a.75.75 0 0 1 0 1.06Z"/></svg>',
-    fwd: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z"/></svg>',
-    reload: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>',
-    toc: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 4a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm3.75-1.5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5ZM3 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm-1 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></svg>',
-    code: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z"/></svg>',
-    sun: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Z"/></svg>',
-    pin: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.456.734a1.75 1.75 0 0 1 2.826.504l.613 1.327a3.081 3.081 0 0 0 2.084 1.707l2.454.584c1.332.317 1.8 1.972.832 2.94L11.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06L10 11.06l-2.204 2.205c-.968.968-2.623.5-2.94-.832l-.584-2.454a3.081 3.081 0 0 0-1.707-2.084l-1.327-.613a1.75 1.75 0 0 1-.504-2.826L4.456.734ZM5.92 1.866a.25.25 0 0 0-.404-.072L1.794 5.516a.25.25 0 0 0 .072.404l1.327.613A4.582 4.582 0 0 1 5.73 9.63l.584 2.454a.25.25 0 0 0 .42.119L9.47 9.47l.53-.53 2.203-2.204a.25.25 0 0 0-.119-.42l-2.454-.584a4.582 4.582 0 0 1-3.098-2.539L5.92 1.866Z"/></svg>',
+    back: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M7.78 12.53a.75.75 0 0 1-1.06 0L2.47 8.28a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L4.81 7h7.44a.75.75 0 0 1 0 1.5H4.81l2.97 2.97a.75.75 0 0 1 0 1.06Z"/></svg>',
+    fwd: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z"/></svg>',
+    reload: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>',
+    toc: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2 4a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm3.75-1.5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5ZM3 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm-1 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></svg>',
+    code: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z"/></svg>',
+    sun: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Z"/></svg>',
+    pin: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M4.456.734a1.75 1.75 0 0 1 2.826.504l.613 1.327a3.081 3.081 0 0 0 2.084 1.707l2.454.584c1.332.317 1.8 1.972.832 2.94L11.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06L10 11.06l-2.204 2.205c-.968.968-2.623.5-2.94-.832l-.584-2.454a3.081 3.081 0 0 0-1.707-2.084l-1.327-.613a1.75 1.75 0 0 1-.504-2.826L4.456.734ZM5.92 1.866a.25.25 0 0 0-.404-.072L1.794 5.516a.25.25 0 0 0 .072.404l1.327.613A4.582 4.582 0 0 1 5.73 9.63l.584 2.454a.25.25 0 0 0 .42.119L9.47 9.47l.53-.53 2.203-2.204a.25.25 0 0 0-.119-.42l-2.454-.584a4.582 4.582 0 0 1-3.098-2.539L5.92 1.866Z"/></svg>',
   };
 
   function postIpc(action, payload = {}) {
@@ -110,6 +265,7 @@
     html.style.setProperty("--body-font", bodyFontCss(cfg.body_font));
     html.style.setProperty("--code-font", codeFontCss(cfg.code_font));
     html.style.setProperty("--base-font-size", `${cfg.base_font_size || 16}px`);
+    html.style.setProperty("--toc-font-size", `${cfg.toc_font_size || 13}px`);
     html.style.setProperty("--reading-width", readingWidthCss(cfg.reading_width));
     html.style.setProperty("--zoom-scale", String((cfg.zoom_percent || 100) / 100));
     html.style.setProperty("--print-font-scale", String((print.font_scale || 100) / 100));
@@ -126,7 +282,15 @@
 
     const tocSidebar = document.getElementById("toc-sidebar");
     if (tocSidebar) {
+      const closingWithFocus =
+        (!cfg.toc_open || state.is_empty) &&
+        document.activeElement instanceof HTMLElement &&
+        tocSidebar.contains(document.activeElement);
       tocSidebar.classList.toggle("closed", !cfg.toc_open || state.is_empty);
+      if (closingWithFocus) {
+        const fallback = document.getElementById("btn-toc") || safeFocusFallback();
+        restoreFocusTarget(fallback);
+      }
     }
   }
 
@@ -141,6 +305,7 @@
     }
     state.config.zoom_percent = Math.max(50, Math.min(300, state.config.zoom_percent || 100));
     state.config.base_font_size = Math.max(12, Math.min(24, state.config.base_font_size || 16));
+    state.config.toc_font_size = Math.max(10, Math.min(20, state.config.toc_font_size || 13));
     if (state.config.print) {
       state.config.print.font_scale = Math.max(50, Math.min(200, state.config.print.font_scale || 100));
     }
@@ -162,37 +327,41 @@
   function renderToolbar() {
     const tb = document.getElementById("toolbar");
     if (!tb) return;
+    const focusedToolbarId =
+      document.activeElement instanceof HTMLElement && tb.contains(document.activeElement)
+        ? document.activeElement.id
+        : null;
     const cfg = state.config;
     const themeLabel =
       cfg.theme === "light" ? "Light" : cfg.theme === "dark" ? "Dark" : "System";
 
     const menuButtons = `
-      <button class="tb-btn tb-menu-btn ${activePopover?.kind === "menu_file" ? "active" : ""}" id="btn-menu-file" type="button">File</button>
-      <button class="tb-btn tb-menu-btn ${activePopover?.kind === "menu_edit" ? "active" : ""}" id="btn-menu-edit" type="button">Edit</button>
-      <button class="tb-btn tb-menu-btn ${activePopover?.kind === "menu_view" ? "active" : ""}" id="btn-menu-view" type="button">View</button>
-      <button class="tb-btn tb-menu-btn" id="btn-menu-about" type="button">About</button>
+      <button class="tb-btn tb-menu-btn ${activePopover?.kind === "menu_file" ? "active" : ""}" id="btn-menu-file" type="button" aria-haspopup="menu" aria-expanded="${activePopover?.kind === "menu_file" ? "true" : "false"}">File</button>
+      <button class="tb-btn tb-menu-btn ${activePopover?.kind === "menu_edit" ? "active" : ""}" id="btn-menu-edit" type="button" aria-haspopup="menu" aria-expanded="${activePopover?.kind === "menu_edit" ? "true" : "false"}">Edit</button>
+      <button class="tb-btn tb-menu-btn ${activePopover?.kind === "menu_view" ? "active" : ""}" id="btn-menu-view" type="button" aria-haspopup="menu" aria-expanded="${activePopover?.kind === "menu_view" ? "true" : "false"}">View</button>
+      <button class="tb-btn tb-menu-btn" id="btn-menu-about" type="button" aria-haspopup="dialog">About</button>
     `;
 
     const leftHtml = state.is_empty
       ? `<div class="tb-group">${menuButtons}</div>`
       : `<div class="tb-group">
            ${menuButtons}
-           <span class="tb-sep"></span>
-           <button class="tb-btn" id="btn-back" ${state.can_back ? "" : "disabled"} title="Back (Alt+Left)">${ICONS.back}</button>
-           <button class="tb-btn" id="btn-fwd" ${state.can_forward ? "" : "disabled"} title="Forward (Alt+Right)">${ICONS.fwd}</button>
-           <button class="tb-btn" id="btn-reload" title="Reload (Ctrl+R)">${ICONS.reload}</button>
-           <button class="tb-btn ${cfg.toc_open ? "active" : ""}" id="btn-toc" title="Outline (Ctrl+Shift+O)">${ICONS.toc}</button>
+           <span class="tb-sep" aria-hidden="true"></span>
+           <button class="tb-btn" id="btn-back" type="button" ${state.can_back ? "" : "disabled"} title="Back (Alt+Left)" aria-label="Back">${ICONS.back}</button>
+           <button class="tb-btn" id="btn-fwd" type="button" ${state.can_forward ? "" : "disabled"} title="Forward (Alt+Right)" aria-label="Forward">${ICONS.fwd}</button>
+           <button class="tb-btn" id="btn-reload" type="button" title="Reload (Ctrl+R)" aria-label="Reload document">${ICONS.reload}</button>
+           <button class="tb-btn ${cfg.toc_open ? "active" : ""}" id="btn-toc" type="button" title="Outline (Ctrl+Shift+O)" aria-label="Outline" aria-pressed="${cfg.toc_open ? "true" : "false"}">${ICONS.toc}</button>
          </div>`;
 
     const rightHtml = `<div class="tb-group">
-      ${state.is_empty ? "" : `<button class="tb-btn ${sourceMode ? "active" : ""}" id="btn-source" title="View Source (Ctrl+U)">${ICONS.code}<span>Source</span></button>`}
-      <div class="zoom-group">
-        <button class="tb-btn" id="btn-zoom-out" title="Zoom Out (Ctrl+-)">−</button>
-        <button class="tb-btn" id="btn-zoom-reset" title="Reset Zoom (Ctrl+0)">${cfg.zoom_percent}%</button>
-        <button class="tb-btn" id="btn-zoom-in" title="Zoom In (Ctrl+=)">+</button>
+      ${state.is_empty ? "" : `<button class="tb-btn ${sourceMode ? "active" : ""}" id="btn-source" type="button" title="View Source (Ctrl+U)" aria-pressed="${sourceMode ? "true" : "false"}">${ICONS.code}<span>Source</span></button>`}
+      <div class="zoom-group" role="group" aria-label="Zoom">
+        <button class="tb-btn" id="btn-zoom-out" type="button" title="Zoom Out (Ctrl+-)" aria-label="Zoom out">−</button>
+        <button class="tb-btn" id="btn-zoom-reset" type="button" title="Reset Zoom (Ctrl+0)" aria-label="Reset zoom, ${cfg.zoom_percent}%">${cfg.zoom_percent}%</button>
+        <button class="tb-btn" id="btn-zoom-in" type="button" title="Zoom In (Ctrl+=)" aria-label="Zoom in">+</button>
       </div>
-      <button class="tb-btn" id="btn-theme" title="Cycle Theme (Ctrl+Shift+T)">${ICONS.sun}<span>${themeLabel}</span></button>
-      <button class="tb-btn ${cfg.always_on_top ? "active" : ""}" id="btn-pin" title="Always on Top (Ctrl+Shift+P)">${ICONS.pin}</button>
+      <button class="tb-btn" id="btn-theme" type="button" title="Cycle Theme (Ctrl+Shift+T)" aria-label="Theme: ${themeLabel}. Cycle theme mode">${ICONS.sun}<span>${themeLabel}</span></button>
+      <button class="tb-btn ${cfg.always_on_top ? "active" : ""}" id="btn-pin" type="button" title="Always on Top (Ctrl+Shift+P)" aria-label="Always on top" aria-pressed="${cfg.always_on_top ? "true" : "false"}">${ICONS.pin}</button>
     </div>`;
 
     tb.innerHTML = leftHtml + rightHtml;
@@ -211,7 +380,7 @@
       });
       el.addEventListener("mouseenter", () => {
         if (activePopover && activePopover.kind.startsWith("menu_") && activePopover.kind !== kind) {
-          openPopover(kind, id);
+          openPopover(kind, id, false);
         }
       });
     };
@@ -224,13 +393,20 @@
     on("btn-back", () => navigateHistory("back"));
     on("btn-fwd", () => navigateHistory("forward"));
     on("btn-reload", () => triggerManualReload());
-    on("btn-toc", () => updateConfig({ toc_open: !state.config.toc_open }));
+    on("btn-toc", () => toggleToc());
     on("btn-source", () => toggleSourceView());
     on("btn-zoom-out", () => stepZoom(-10));
     on("btn-zoom-in", () => stepZoom(10));
-    on("btn-zoom-reset", () => updateConfig({ zoom_percent: 100 }));
+    on("btn-zoom-reset", () => resetZoom());
     on("btn-theme", () => cycleTheme());
-    on("btn-pin", () => updateConfig({ always_on_top: !state.config.always_on_top }));
+    on("btn-pin", () => toggleAlwaysOnTop());
+
+    if (focusedToolbarId && !activePopover) {
+      const target = document.getElementById(focusedToolbarId);
+      if (target && !target.disabled) {
+        target.focus({ preventScroll: true });
+      }
+    }
   }
 
   function spinReloadButton() {
@@ -275,6 +451,13 @@
   function renderTabBar() {
     const bar = document.getElementById("tab-bar");
     if (!bar) return;
+    const prevActiveEl =
+      document.activeElement instanceof HTMLElement && bar.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const prevFocusWasAdd = prevActiveEl?.id === "btn-new-tab";
+    const prevFocusTabId = prevActiveEl?.getAttribute("data-tab-id");
+
     const tabs = state.tabs || [];
     if (tabs.length < 2 && !state.config.always_show_tab_bar) {
       bar.classList.add("hidden");
@@ -285,15 +468,16 @@
     const itemsHtml = tabs
       .map((t) => {
         const tooltip = t.file_path || t.title;
-        return `<div class="tab-item ${t.active ? "active" : ""}" data-tab-id="${t.id}" role="tab" aria-selected="${t.active ? "true" : "false"}" title="${escapeHtml(tooltip)}">
+        return `<div class="tab-item ${t.active ? "active" : ""}" data-tab-id="${t.id}" role="tab" aria-selected="${t.active ? "true" : "false"}" aria-controls="reader-pane" tabindex="${t.active ? "0" : "-1"}" title="${escapeHtml(tooltip)}">
           <span class="tab-title">${escapeHtml(t.title)}</span>
-          ${tabs.length >= 2 ? `<button class="tab-close" data-close-id="${t.id}" title="Close Tab (Ctrl+W)" aria-label="Close tab">×</button>` : ""}
+          ${tabs.length >= 2 ? `<button class="tab-close" type="button" data-close-id="${t.id}" title="Close Tab (Ctrl+W)" aria-label="Close ${escapeHtml(t.title)}">×</button>` : ""}
         </div>`;
       })
       .join("");
-    bar.innerHTML = `${itemsHtml}<button class="tab-add-btn" id="btn-new-tab" title="New Tab (Ctrl+T)" aria-label="New tab">+</button>`;
+    bar.innerHTML = `${itemsHtml}<button class="tab-add-btn" id="btn-new-tab" type="button" title="New Tab (Ctrl+T)" aria-label="New tab">+</button>`;
 
-    bar.querySelectorAll(".tab-item").forEach((el) => {
+    const tabEls = Array.from(bar.querySelectorAll(".tab-item"));
+    tabEls.forEach((el, idx) => {
       const id = Number(el.getAttribute("data-tab-id"));
       el.addEventListener("click", () => {
         if (!el.classList.contains("active")) {
@@ -302,6 +486,30 @@
       });
       el.addEventListener("auxclick", (e) => {
         if (e.button === 1 && tabs.length >= 2) {
+          e.preventDefault();
+          postIpc("close_tab", { id });
+        }
+      });
+      el.addEventListener("keydown", (e) => {
+        if (e.target !== el) return;
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          tabEls[(idx + 1) % tabEls.length]?.focus();
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          tabEls[(idx - 1 + tabEls.length) % tabEls.length]?.focus();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          tabEls[0]?.focus();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          tabEls[tabEls.length - 1]?.focus();
+        } else if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (!el.classList.contains("active")) {
+            postIpc("switch_tab", { id, from_scroll_y: currentScrollY() });
+          }
+        } else if (e.key === "Delete" && tabs.length >= 2) {
           e.preventDefault();
           postIpc("close_tab", { id });
         }
@@ -319,11 +527,26 @@
     bar.querySelector("#btn-new-tab")?.addEventListener("click", () => {
       postIpc("new_tab", { from_scroll_y: currentScrollY() });
     });
+
+    if (prevFocusWasAdd) {
+      bar.querySelector("#btn-new-tab")?.focus({ preventScroll: true });
+    } else if (prevFocusTabId) {
+      const target =
+        bar.querySelector(`.tab-item[data-tab-id="${prevFocusTabId}"]`) ||
+        bar.querySelector('.tab-item[tabindex="0"]');
+      target?.focus({ preventScroll: true });
+    }
   }
 
   function stepZoom(delta) {
     const next = Math.max(50, Math.min(300, (state.config.zoom_percent || 100) + delta));
     updateConfig({ zoom_percent: next });
+    announce(`Zoom ${next}%`);
+  }
+
+  function resetZoom() {
+    updateConfig({ zoom_percent: 100 });
+    announce("Zoom 100%");
   }
 
   function cycleTheme() {
@@ -331,21 +554,85 @@
     const idx = order.indexOf(state.config.theme || "system");
     const next = order[(idx + 1) % order.length];
     updateConfig({ theme: next });
+    const label = next === "light" ? "Light" : next === "dark" ? "Dark" : "System";
+    announce(`Theme mode: ${label}`);
   }
 
-  function closePopover() {
+  function toggleToc() {
+    if (state.is_empty) return;
+    const next = !state.config.toc_open;
+    updateConfig({ toc_open: next });
+    announce(next ? "Outline shown" : "Outline hidden");
+  }
+
+  function toggleAlwaysOnTop() {
+    const next = !state.config.always_on_top;
+    updateConfig({ always_on_top: next });
+    announce(next ? "Always on top enabled" : "Always on top disabled");
+  }
+
+  function wireMenuKeyboard(menuEl, { onClose, onSwitchMenu }) {
+    const getItems = () =>
+      Array.from(menuEl.querySelectorAll(".menu-item:not([disabled])")).filter(
+        (el) => el.getClientRects().length > 0
+      );
+
+    menuEl.addEventListener("keydown", (e) => {
+      const items = getItems();
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (items.length > 0) items[(idx + 1) % items.length].focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (items.length > 0) {
+          items[idx <= 0 ? items.length - 1 : idx - 1].focus();
+        }
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (e.key === "ArrowRight" && typeof onSwitchMenu === "function") {
+        e.preventDefault();
+        onSwitchMenu(1);
+      } else if (e.key === "ArrowLeft" && typeof onSwitchMenu === "function") {
+        e.preventDefault();
+        onSwitchMenu(-1);
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        onClose(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose(true);
+      }
+    });
+  }
+
+  function closePopover(restoreFocus = false) {
     const root = document.getElementById("popover-root");
     if (root) root.innerHTML = "";
     const wasMenu = activePopover && activePopover.kind.startsWith("menu_");
+    const returnAnchorId = popoverReturnAnchorId;
+    const returnEl = popoverReturnFocus;
+    popoverReturnAnchorId = null;
+    popoverReturnFocus = null;
     activePopover = null;
     if (wasMenu) renderToolbar();
+    if (restoreFocus) {
+      const resolved =
+        (returnAnchorId && document.getElementById(returnAnchorId)) || returnEl;
+      restoreFocusTarget(resolved);
+    }
   }
 
   function togglePopover(kind, anchorId) {
     if (activePopover && activePopover.kind === kind) {
-      closePopover();
+      closePopover(true);
     } else {
-      openPopover(kind, anchorId);
+      openPopover(kind, anchorId, true);
     }
   }
 
@@ -362,21 +649,51 @@
     pop.style.top = `${Math.max(40, rect.bottom + 4)}px`;
   }
 
-  function openPopover(kind, anchorId) {
+  function openPopover(kind, anchorId, focusFirst = true) {
     const root = document.getElementById("popover-root");
     if (!root) return;
+    popoverReturnAnchorId = anchorId || null;
+    popoverReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     activePopover = { kind, anchorId };
     if (kind.startsWith("menu_")) renderToolbar();
 
+    const menuOrder = [
+      { kind: "menu_file", anchorId: "btn-menu-file" },
+      { kind: "menu_edit", anchorId: "btn-menu-edit" },
+      { kind: "menu_view", anchorId: "btn-menu-view" },
+    ];
+    const switchMenu = (delta) => {
+      const curIdx = menuOrder.findIndex((m) => m.kind === kind);
+      if (curIdx < 0) return;
+      const next = menuOrder[(curIdx + delta + menuOrder.length) % menuOrder.length];
+      openPopover(next.kind, next.anchorId, true);
+    };
+
     const pop = document.createElement("div");
     pop.className = "popover";
+    pop.setAttribute("role", "menu");
     pop.addEventListener("click", (e) => e.stopPropagation());
+
+    const finalizeMenu = (label) => {
+      pop.setAttribute("aria-label", label);
+      root.innerHTML = "";
+      root.appendChild(pop);
+      positionPopover(pop, anchorId);
+      wireMenuKeyboard(pop, {
+        onClose: (restore) => closePopover(restore),
+        onSwitchMenu: switchMenu,
+      });
+      if (focusFirst) {
+        const first = pop.querySelector(".menu-item:not([disabled])");
+        first?.focus();
+      }
+    };
 
     if (kind === "menu_file") {
       const recents = (state.config.recent_files || [])
         .map((p) => {
           const name = p.split(/[\\/]/).pop() || p;
-          return `<button class="menu-item recent-open-btn" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}"><span>${escapeHtml(name)}</span></button>`;
+          return `<button class="menu-item recent-open-btn" type="button" role="menuitem" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}"><span>${escapeHtml(name)}</span></button>`;
         })
         .join("");
       const recentsHeader = recents
@@ -384,22 +701,20 @@
         : "";
       const tabs = state.tabs || [];
       pop.innerHTML = `
-        <button class="menu-item" id="fm-open"><span>Open File…</span><span class="menu-shortcut">Ctrl+O</span></button>
-        <button class="menu-item" id="fm-new-tab"><span>New Tab</span><span class="menu-shortcut">Ctrl+T</span></button>
-        ${tabs.length >= 2 ? `<button class="menu-item" id="fm-close-tab"><span>Close Tab</span><span class="menu-shortcut">Ctrl+W</span></button>` : ""}
-        ${state.file_path ? `<div class="menu-divider"></div>
-          <button class="menu-item" id="fm-reveal"><span>Reveal in Explorer</span></button>
-          <button class="menu-item" id="fm-export-html"><span>Export Standalone HTML…</span></button>
-          <button class="menu-item" id="fm-print"><span>Print / Save as PDF…</span><span class="menu-shortcut">Ctrl+P</span></button>` : ""}
-        ${recentsHeader ? `<div class="menu-divider"></div>${recentsHeader}` : ""}
-        <div class="menu-divider"></div>
-        <button class="menu-item" id="fm-prefs"><span>Preferences…</span><span class="menu-shortcut">Ctrl+,</span></button>
-        <div class="menu-divider"></div>
-        <button class="menu-item" id="fm-exit"><span>Exit</span><span class="menu-shortcut">Alt+F4</span></button>
+        <button class="menu-item" id="fm-open" type="button" role="menuitem" aria-keyshortcuts="Control+O"><span>Open File…</span><span class="menu-shortcut" aria-hidden="true">Ctrl+O</span></button>
+        <button class="menu-item" id="fm-new-tab" type="button" role="menuitem" aria-keyshortcuts="Control+T"><span>New Tab</span><span class="menu-shortcut" aria-hidden="true">Ctrl+T</span></button>
+        ${tabs.length >= 2 ? `<button class="menu-item" id="fm-close-tab" type="button" role="menuitem" aria-keyshortcuts="Control+W"><span>Close Tab</span><span class="menu-shortcut" aria-hidden="true">Ctrl+W</span></button>` : ""}
+        ${state.file_path ? `<div class="menu-divider" role="separator"></div>
+          <button class="menu-item" id="fm-reveal" type="button" role="menuitem"><span>Reveal in Explorer</span></button>
+          <button class="menu-item" id="fm-export-html" type="button" role="menuitem"><span>Export Standalone HTML…</span></button>
+          <button class="menu-item" id="fm-print" type="button" role="menuitem" aria-keyshortcuts="Control+P"><span>Print / Save as PDF…</span><span class="menu-shortcut" aria-hidden="true">Ctrl+P</span></button>` : ""}
+        ${recentsHeader ? `<div class="menu-divider" role="separator"></div>${recentsHeader}` : ""}
+        <div class="menu-divider" role="separator"></div>
+        <button class="menu-item" id="fm-prefs" type="button" role="menuitem" aria-keyshortcuts="Control+Comma"><span>Preferences…</span><span class="menu-shortcut" aria-hidden="true">Ctrl+,</span></button>
+        <div class="menu-divider" role="separator"></div>
+        <button class="menu-item" id="fm-exit" type="button" role="menuitem" aria-keyshortcuts="Alt+F4"><span>Exit</span><span class="menu-shortcut" aria-hidden="true">Alt+F4</span></button>
       `;
-      root.innerHTML = "";
-      root.appendChild(pop);
-      positionPopover(pop, anchorId);
+      finalizeMenu("File menu");
 
       pop.querySelector("#fm-open")?.addEventListener("click", () => {
         closePopover();
@@ -437,7 +752,7 @@
         });
       });
       pop.querySelector("#fm-prefs")?.addEventListener("click", () => {
-        closePopover();
+        closePopover(true);
         openPrefsModal();
       });
       pop.querySelector("#fm-exit")?.addEventListener("click", () => {
@@ -450,18 +765,16 @@
     if (kind === "menu_edit") {
       const sel = window.getSelection ? window.getSelection().toString() : "";
       pop.innerHTML = `
-        <button class="menu-item" id="em-copy" ${sel ? "" : "disabled"}><span>Copy</span><span class="menu-shortcut">Ctrl+C</span></button>
+        <button class="menu-item" id="em-copy" type="button" role="menuitem" aria-keyshortcuts="Control+C" ${sel ? "" : "disabled"}><span>Copy</span><span class="menu-shortcut" aria-hidden="true">Ctrl+C</span></button>
         ${!state.is_empty ? `
-          <button class="menu-item" id="em-copy-md"><span>Copy Raw Markdown</span></button>
-          <button class="menu-item" id="em-copy-html"><span>Copy as HTML</span></button>
-          ${state.file_path ? `<button class="menu-item" id="em-copy-path"><span>Copy File Path</span></button>` : ""}
-          <div class="menu-divider"></div>
-          <button class="menu-item" id="em-find"><span>Find in Page…</span><span class="menu-shortcut">Ctrl+F</span></button>
+          <button class="menu-item" id="em-copy-md" type="button" role="menuitem"><span>Copy Raw Markdown</span></button>
+          <button class="menu-item" id="em-copy-html" type="button" role="menuitem"><span>Copy as HTML</span></button>
+          ${state.file_path ? `<button class="menu-item" id="em-copy-path" type="button" role="menuitem"><span>Copy File Path</span></button>` : ""}
+          <div class="menu-divider" role="separator"></div>
+          <button class="menu-item" id="em-find" type="button" role="menuitem" aria-keyshortcuts="Control+F"><span>Find in Page…</span><span class="menu-shortcut" aria-hidden="true">Ctrl+F</span></button>
         ` : ""}
       `;
-      root.innerHTML = "";
-      root.appendChild(pop);
-      positionPopover(pop, anchorId);
+      finalizeMenu("Edit menu");
 
       pop.querySelector("#em-copy")?.addEventListener("click", () => {
         if (sel) copyText(sel);
@@ -480,7 +793,7 @@
         closePopover();
       });
       pop.querySelector("#em-find")?.addEventListener("click", () => {
-        closePopover();
+        closePopover(true);
         openFindBar();
       });
       return;
@@ -492,34 +805,32 @@
         cfg.theme === "light" ? "Light" : cfg.theme === "dark" ? "Dark" : "System";
       pop.innerHTML = `
         ${!state.is_empty ? `
-          <button class="menu-item" id="vm-source">
+          <button class="menu-item" id="vm-source" type="button" role="menuitemcheckbox" aria-checked="${sourceMode ? "true" : "false"}" aria-keyshortcuts="Control+U">
             <span>${sourceMode ? "View Rendered ✓" : "View Source"}</span>
-            <span class="menu-shortcut">Ctrl+U</span>
+            <span class="menu-shortcut" aria-hidden="true">Ctrl+U</span>
           </button>
-          <button class="menu-item" id="vm-toc">
+          <button class="menu-item" id="vm-toc" type="button" role="menuitemcheckbox" aria-checked="${cfg.toc_open ? "true" : "false"}" aria-keyshortcuts="Control+Shift+O">
             <span>Outline / TOC</span>
-            <span class="menu-shortcut">${cfg.toc_open ? "On ✓" : "Ctrl+Shift+O"}</span>
+            <span class="menu-shortcut" aria-hidden="true">${cfg.toc_open ? "On ✓" : "Ctrl+Shift+O"}</span>
           </button>
-          <div class="menu-divider"></div>
+          <div class="menu-divider" role="separator"></div>
         ` : ""}
-        <button class="menu-item" id="vm-zoom-in"><span>Zoom In</span><span class="menu-shortcut">Ctrl+=</span></button>
-        <button class="menu-item" id="vm-zoom-out"><span>Zoom Out</span><span class="menu-shortcut">Ctrl+-</span></button>
-        <button class="menu-item" id="vm-zoom-reset"><span>Reset Zoom (${cfg.zoom_percent}%)</span><span class="menu-shortcut">Ctrl+0</span></button>
-        <div class="menu-divider"></div>
-        <button class="menu-item" id="vm-theme">
+        <button class="menu-item" id="vm-zoom-in" type="button" role="menuitem" aria-keyshortcuts="Control+Equal"><span>Zoom In</span><span class="menu-shortcut" aria-hidden="true">Ctrl+=</span></button>
+        <button class="menu-item" id="vm-zoom-out" type="button" role="menuitem" aria-keyshortcuts="Control+Minus"><span>Zoom Out</span><span class="menu-shortcut" aria-hidden="true">Ctrl+-</span></button>
+        <button class="menu-item" id="vm-zoom-reset" type="button" role="menuitem" aria-keyshortcuts="Control+0"><span>Reset Zoom (${cfg.zoom_percent}%)</span><span class="menu-shortcut" aria-hidden="true">Ctrl+0</span></button>
+        <div class="menu-divider" role="separator"></div>
+        <button class="menu-item" id="vm-theme" type="button" role="menuitem" aria-keyshortcuts="Control+Shift+T">
           <span>Cycle Theme Mode</span>
-          <span class="menu-shortcut">${modeLabel} · Ctrl+Shift+T</span>
+          <span class="menu-shortcut" aria-hidden="true">${modeLabel} · Ctrl+Shift+T</span>
         </button>
-        <button class="menu-item" id="vm-pin">
+        <button class="menu-item" id="vm-pin" type="button" role="menuitemcheckbox" aria-checked="${cfg.always_on_top ? "true" : "false"}" aria-keyshortcuts="Control+Shift+P">
           <span>Always on Top</span>
-          <span class="menu-shortcut">${cfg.always_on_top ? "On ✓" : "Ctrl+Shift+P"}</span>
+          <span class="menu-shortcut" aria-hidden="true">${cfg.always_on_top ? "On ✓" : "Ctrl+Shift+P"}</span>
         </button>
-        <button class="menu-item" id="vm-fullscreen"><span>Toggle Fullscreen</span><span class="menu-shortcut">F11</span></button>
-        <button class="menu-item" id="vm-toolbar"><span>Hide Toolbar</span><span class="menu-shortcut">Ctrl+B</span></button>
+        <button class="menu-item" id="vm-fullscreen" type="button" role="menuitem" aria-keyshortcuts="F11"><span>Toggle Fullscreen</span><span class="menu-shortcut" aria-hidden="true">F11</span></button>
+        <button class="menu-item" id="vm-toolbar" type="button" role="menuitem" aria-keyshortcuts="Control+B"><span>Hide Toolbar</span><span class="menu-shortcut" aria-hidden="true">Ctrl+B</span></button>
       `;
-      root.innerHTML = "";
-      root.appendChild(pop);
-      positionPopover(pop, anchorId);
+      finalizeMenu("View menu");
 
       pop.querySelector("#vm-source")?.addEventListener("click", () => {
         closePopover();
@@ -527,18 +838,18 @@
       });
       pop.querySelector("#vm-toc")?.addEventListener("click", () => {
         closePopover();
-        updateConfig({ toc_open: !state.config.toc_open });
+        toggleToc();
       });
       pop.querySelector("#vm-zoom-in")?.addEventListener("click", () => stepZoom(10));
       pop.querySelector("#vm-zoom-out")?.addEventListener("click", () => stepZoom(-10));
-      pop.querySelector("#vm-zoom-reset")?.addEventListener("click", () => updateConfig({ zoom_percent: 100 }));
+      pop.querySelector("#vm-zoom-reset")?.addEventListener("click", () => resetZoom());
       pop.querySelector("#vm-theme")?.addEventListener("click", () => {
         cycleTheme();
-        openPopover("menu_view", anchorId);
+        openPopover("menu_view", anchorId, true);
       });
       pop.querySelector("#vm-pin")?.addEventListener("click", () => {
-        updateConfig({ always_on_top: !state.config.always_on_top });
-        openPopover("menu_view", anchorId);
+        toggleAlwaysOnTop();
+        openPopover("menu_view", anchorId, true);
       });
       pop.querySelector("#vm-fullscreen")?.addEventListener("click", () => {
         closePopover();
@@ -547,6 +858,7 @@
       pop.querySelector("#vm-toolbar")?.addEventListener("click", () => {
         closePopover();
         updateConfig({ toolbar_visible: !state.config.toolbar_visible });
+        announce(state.config.toolbar_visible ? "Toolbar shown" : "Toolbar hidden");
       });
       return;
     }
@@ -557,23 +869,69 @@
     if (!sidebar) return;
     const items = state.toc || [];
     if (items.length === 0) {
-      sidebar.innerHTML = `<div class="toc-header">Outline</div><div class="toc-empty">No headings</div>`;
+      sidebar.innerHTML = `<div class="toc-header" aria-hidden="true">Outline</div><div class="toc-empty">No headings</div>`;
       return;
     }
-    const buttons = items
-      .map(
-        (h) =>
-          `<button class="toc-item toc-level-${h.level}" data-id="${escapeHtml(h.id)}" title="${escapeHtml(h.text)}">${escapeHtml(h.text)}</button>`
-      )
-      .join("");
-    sidebar.innerHTML = `<div class="toc-header">Outline</div>${buttons}`;
-    sidebar.querySelectorAll(".toc-item").forEach((btn) => {
+
+    const rootUl = document.createElement("ul");
+    rootUl.className = "toc-list";
+    const baseLevel = Math.min(...items.map((h) => Math.max(1, Math.min(4, Number(h.level) || 1))));
+    const stack = [{ level: baseLevel, ul: rootUl }];
+
+    items.forEach((h) => {
+      const level = Math.max(1, Math.min(4, Number(h.level) || 1));
+      while (stack.length > 1 && level < stack[stack.length - 1].level) {
+        stack.pop();
+      }
+      if (level > stack[stack.length - 1].level) {
+        const parentUl = stack[stack.length - 1].ul;
+        let hostLi = parentUl.lastElementChild;
+        if (!hostLi) {
+          hostLi = document.createElement("li");
+          parentUl.appendChild(hostLi);
+        }
+        const nestedUl = document.createElement("ul");
+        nestedUl.className = "toc-list";
+        hostLi.appendChild(nestedUl);
+        stack.push({ level, ul: nestedUl });
+      }
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `toc-item toc-level-${level}`;
+      btn.setAttribute("data-id", h.id);
+      btn.title = h.text;
+      btn.textContent = h.text;
+      li.appendChild(btn);
+      stack[stack.length - 1].ul.appendChild(li);
+    });
+
+    sidebar.innerHTML = `<div class="toc-header" aria-hidden="true">Outline</div>`;
+    sidebar.appendChild(rootUl);
+
+    const tocButtons = Array.from(sidebar.querySelectorAll(".toc-item"));
+    tocButtons.forEach((btn, idx) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-id");
         if (!id) return;
         if (sourceMode) toggleSourceView(false);
         postIpc("push_anchor", { fragment: id, from_scroll_y: currentScrollY() });
-        scrollToAnchor(id);
+        scrollToAnchor(id, true, true);
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          tocButtons[(idx + 1) % tocButtons.length]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          tocButtons[(idx - 1 + tocButtons.length) % tocButtons.length]?.focus();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          tocButtons[0]?.focus();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          tocButtons[tocButtons.length - 1]?.focus();
+        }
       });
     });
     updateTocScrollSpy();
@@ -623,6 +981,7 @@
       const isMatch = btn.getAttribute("data-id") === activeId;
       btn.classList.toggle("active", isMatch);
       if (isMatch) {
+        btn.setAttribute("aria-current", "location");
         const sRect = sidebar.getBoundingClientRect();
         const bRect = btn.getBoundingClientRect();
         if (bRect.top < sRect.top + 8) {
@@ -630,6 +989,8 @@
         } else if (bRect.bottom > sRect.bottom - 8) {
           sidebar.scrollTop += (bRect.bottom - sRect.bottom) + 8;
         }
+      } else {
+        btn.removeAttribute("aria-current");
       }
     });
   }
@@ -678,8 +1039,9 @@
     fmBar.innerHTML = `<details><summary>Metadata (${items.length} ${items.length === 1 ? "field" : "fields"})</summary><table class="fm-table">${rows}</table></details>`;
   }
 
-  function copyText(text, btn) {
+  function copyText(text, btn, label = "Copied to clipboard") {
     const done = () => {
+      announce(label);
       if (!btn) return;
       const orig = btn.textContent;
       btn.textContent = "Copied!";
@@ -750,9 +1112,10 @@
       btn.className = "code-copy-btn";
       btn.type = "button";
       btn.textContent = "Copy";
+      btn.setAttribute("aria-label", "Copy code block");
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        copyText(codeEl.textContent || "", btn);
+        copyText(codeEl.textContent || "", btn, "Code copied to clipboard");
       });
       pre.appendChild(btn);
     });
@@ -797,7 +1160,19 @@
     });
 
     try {
-      return Promise.resolve(window.mermaid.run({ nodes: blocks })).catch(() => {});
+      return Promise.resolve(window.mermaid.run({ nodes: blocks }))
+        .then(() => {
+          blocks.forEach((el) => {
+            const svg = el.querySelector("svg");
+            if (svg) {
+              el.setAttribute("tabindex", "0");
+              el.setAttribute("role", "button");
+              el.setAttribute("aria-label", "Mermaid diagram, open zoomed view");
+              svg.setAttribute("aria-hidden", "true");
+            }
+          });
+        })
+        .catch(() => {});
     } catch (_) {
       return Promise.resolve();
     }
@@ -813,7 +1188,7 @@
     const rowsHtml = lines
       .map(
         (line, i) =>
-          `<tr><td class="src-ln">${i + 1}</td><td class="src-txt">${escapeHtml(line) || " "}</td></tr>`
+          `<tr><td class="src-ln" aria-hidden="true">${i + 1}</td><td class="src-txt">${escapeHtml(line) || " "}</td></tr>`
       )
       .join("");
 
@@ -821,8 +1196,8 @@
       <div class="source-header">
         <span>${escapeHtml(state.file_name)} — ${lines.length} lines</span>
         <div class="source-actions">
-          <button class="tb-btn ${wrap ? "active" : ""}" id="src-wrap-btn">Word Wrap</button>
-          <button class="tb-btn" id="src-copy-btn">Copy Raw Markdown</button>
+          <button class="tb-btn ${wrap ? "active" : ""}" id="src-wrap-btn" type="button" aria-pressed="${wrap ? "true" : "false"}">Word Wrap</button>
+          <button class="tb-btn" id="src-copy-btn" type="button">Copy Raw Markdown</button>
         </div>
       </div>
       <table class="source-table ${wrap ? "" : "nowrap"}" id="source-table">
@@ -836,10 +1211,14 @@
       const tbl = document.getElementById("source-table");
       const btn = document.getElementById("src-wrap-btn");
       if (tbl) tbl.classList.toggle("nowrap", !nextWrap);
-      if (btn) btn.classList.toggle("active", nextWrap);
+      if (btn) {
+        btn.classList.toggle("active", nextWrap);
+        btn.setAttribute("aria-pressed", nextWrap ? "true" : "false");
+      }
+      announce(nextWrap ? "Source word wrap enabled" : "Source word wrap disabled");
     });
     view.querySelector("#src-copy-btn")?.addEventListener("click", (e) => {
-      copyText(raw, e.currentTarget);
+      copyText(raw, e.currentTarget, "Raw Markdown copied to clipboard");
     });
   }
 
@@ -864,6 +1243,7 @@
       renderSourceView();
     }
     renderToolbar();
+    announce(sourceMode ? "Source view" : "Rendered view");
 
     if (pane) {
       requestAnimationFrame(() => {
@@ -889,7 +1269,7 @@
     return null;
   }
 
-  function scrollToAnchor(id, smooth = true) {
+  function scrollToAnchor(id, smooth = true, moveFocus = false) {
     if (!id) return;
     const decoded = (() => {
       try {
@@ -906,7 +1286,16 @@
       const paneRect = pane.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
       const targetTop = Math.max(0, pane.scrollTop + (elRect.top - paneRect.top) - 16);
-      pane.scrollTo({ top: targetTop, behavior: smooth ? "smooth" : "auto" });
+      const useSmooth = smooth && !prefersReducedMotion();
+      pane.scrollTo({ top: targetTop, behavior: useSmooth ? "smooth" : "auto" });
+      if (moveFocus) {
+        const focusTarget =
+          el.classList.contains("anchor") && el.parentElement ? el.parentElement : el;
+        if (!focusTarget.hasAttribute("tabindex")) {
+          focusTarget.setAttribute("tabindex", "-1");
+        }
+        focusTarget.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -926,7 +1315,8 @@
     const countEl = document.getElementById("find-count");
     if (!countEl) return;
     if (findMatches.length === 0) {
-      countEl.textContent = "0 / 0";
+      const q = document.getElementById("find-input")?.value.trim() || "";
+      countEl.textContent = q ? "No matches" : "0 / 0";
     } else {
       countEl.textContent = `${findIndex + 1} / ${findMatches.length}`;
     }
@@ -1020,10 +1410,10 @@
     if (!bar) return;
     bar.innerHTML = `
       <input id="find-input" type="search" placeholder="Find in page…" aria-label="Find in page">
-      <span id="find-count">0 / 0</span>
-      <button class="tb-btn" id="find-prev" title="Previous (Shift+Enter)">↑</button>
-      <button class="tb-btn" id="find-next" title="Next (Enter)">↓</button>
-      <button class="tb-btn" id="find-close" title="Close (Esc)">✕</button>
+      <span id="find-count" role="status" aria-live="polite" aria-atomic="true">0 / 0</span>
+      <button class="tb-btn" id="find-prev" type="button" title="Previous (Shift+Enter)" aria-label="Previous match">↑</button>
+      <button class="tb-btn" id="find-next" type="button" title="Next (Enter)" aria-label="Next match">↓</button>
+      <button class="tb-btn" id="find-close" type="button" title="Close (Esc)" aria-label="Close find bar">✕</button>
     `;
 
     const input = bar.querySelector("#find-input");
@@ -1045,6 +1435,9 @@
     if (state.is_empty) return;
     const bar = document.getElementById("find-bar");
     if (!bar) return;
+    if (bar.classList.contains("hidden") && document.activeElement instanceof HTMLElement) {
+      findReturnFocus = document.activeElement;
+    }
     bar.classList.remove("hidden");
     const input = document.getElementById("find-input");
     if (input) {
@@ -1054,10 +1447,15 @@
     }
   }
 
-  function closeFindBar() {
+  function closeFindBar(restoreFocus = true) {
     const bar = document.getElementById("find-bar");
     if (bar) bar.classList.add("hidden");
     clearFindMarks();
+    const target = findReturnFocus;
+    findReturnFocus = null;
+    if (restoreFocus) {
+      restoreFocusTarget(target);
+    }
   }
 
   function renderEmptyState() {
@@ -1074,7 +1472,7 @@
              ${recents
                .map((p) => {
                  const name = p.split(/[\\/]/).pop() || p;
-                 return `<button class="recent-item" data-path="${escapeHtml(p)}">
+                 return `<button class="recent-item" type="button" data-path="${escapeHtml(p)}">
                    <span class="recent-name">${escapeHtml(name)}</span>
                    <span class="recent-path">${escapeHtml(p)}</span>
                  </button>`;
@@ -1088,14 +1486,14 @@
         <h1>GlimpseMD</h1>
         <p class="empty-subtitle">Drop a Markdown file (<code>.md</code>, <code>.markdown</code>, <code>.mdown</code>, <code>.mkd</code>) here to read.</p>
         <div class="empty-actions">
-          <button class="primary-btn" id="empty-open-btn">Open File…</button>
+          <button class="primary-btn" id="empty-open-btn" type="button">Open File…</button>
         </div>
         ${recentsHtml}
         <div class="assoc-box">
           <span>Default <code>.md</code> viewer: <strong>${state.is_associated ? "Registered" : "Not registered"}</strong></span>
           <div>
-            <button class="secondary-btn" id="empty-assoc-btn">${state.is_associated ? "Unregister" : "Register"}</button>
-            <button class="secondary-btn" id="empty-default-apps">Windows Defaults…</button>
+            <button class="secondary-btn" id="empty-assoc-btn" type="button">${state.is_associated ? "Unregister" : "Register"}</button>
+            <button class="secondary-btn" id="empty-default-apps" type="button">Windows Defaults…</button>
           </div>
         </div>
       </div>
@@ -1265,13 +1663,13 @@
         } else if (href.startsWith("#")) {
           const targetId = href.slice(1);
           if (isHeadingAnchor) {
-            scrollToAnchor(targetId);
-            copyText(href);
+            scrollToAnchor(targetId, true, false);
+            copyText(href, null, `Copied section link ${href}`);
             showLinkPreview(a, "anchor", `Copied ${href}`);
             setTimeout(() => hideLinkPreview(), 1200);
           } else {
             postIpc("push_anchor", { fragment: targetId, from_scroll_y: currentScrollY() });
-            scrollToAnchor(targetId);
+            scrollToAnchor(targetId, true, true);
           }
         } else {
           postIpc("navigate_link", { href, from_scroll_y: currentScrollY() });
@@ -1288,6 +1686,19 @@
       const mermaidPre = e.target.closest("pre.mermaid");
       if (mermaidPre && mermaidPre.querySelector("svg")) {
         openLightboxFromMermaid(mermaidPre);
+      }
+    });
+
+    content.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const target = e.target;
+      if (!target || target.closest("a[href], button")) return;
+      if (target.matches && target.matches("img.zoomable")) {
+        e.preventDefault();
+        openLightboxFromImage(target);
+      } else if (target.matches && target.matches("pre.mermaid") && target.querySelector("svg")) {
+        e.preventDefault();
+        openLightboxFromMermaid(target);
       }
     });
 
@@ -1315,7 +1726,17 @@
     const content = document.getElementById("doc-content");
     if (!content) return;
     content.querySelectorAll("img").forEach((img) => {
-      img.classList.toggle("zoomable", !img.closest("a[href]"));
+      const zoomable = !img.closest("a[href]");
+      img.classList.toggle("zoomable", zoomable);
+      if (zoomable) {
+        img.setAttribute("tabindex", "0");
+        img.setAttribute("role", "button");
+        img.setAttribute("aria-label", img.alt ? `Zoom image: ${img.alt}` : "Zoom image");
+      } else {
+        img.removeAttribute("tabindex");
+        img.removeAttribute("role");
+        img.removeAttribute("aria-label");
+      }
     });
   }
 
@@ -1327,11 +1748,13 @@
   function applyLightboxTransform() {
     const content = document.querySelector("#lightbox .lb-content");
     const label = document.getElementById("lb-zoom-label");
+    const pct = `${Math.round(lbScale * 100)}%`;
     if (content) {
       content.style.transform = `translate(${lbX}px, ${lbY}px) scale(${lbScale})`;
     }
     if (label) {
-      label.textContent = `${Math.round(lbScale * 100)}%`;
+      label.textContent = pct;
+      label.setAttribute("aria-label", `Reset zoom, ${pct}`);
     }
   }
 
@@ -1342,8 +1765,10 @@
     }
     const lb = document.getElementById("lightbox");
     if (!lb) return;
+    const wasOpen = !lb.classList.contains("hidden");
     lb.classList.add("hidden");
     lb.innerHTML = "";
+    if (wasOpen) deactivateModal(lb);
   }
 
   function openLightboxWithNode(title, node) {
@@ -1362,10 +1787,10 @@
       <div class="lb-toolbar">
         <span>${escapeHtml(title)}</span>
         <div class="lb-controls">
-          <button class="tb-btn" id="lb-zoom-out" title="Zoom Out">−</button>
-          <button class="tb-btn" id="lb-zoom-label" title="Reset Zoom">100%</button>
-          <button class="tb-btn" id="lb-zoom-in" title="Zoom In">+</button>
-          <button class="tb-btn" id="lb-close" title="Close (Esc)">✕</button>
+          <button class="tb-btn" id="lb-zoom-out" type="button" title="Zoom Out" aria-label="Zoom out">−</button>
+          <button class="tb-btn" id="lb-zoom-label" type="button" title="Reset Zoom" aria-label="Reset zoom, 100%">100%</button>
+          <button class="tb-btn" id="lb-zoom-in" type="button" title="Zoom In" aria-label="Zoom in">+</button>
+          <button class="tb-btn" id="lb-close" type="button" title="Close (Esc)" aria-label="Close viewer">✕</button>
         </div>
       </div>
       <div class="lb-stage" id="lb-stage">
@@ -1424,12 +1849,51 @@
       }
     };
 
+    const onLbKeyDown = (e) => {
+      if (lb.classList.contains("hidden")) return;
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          stepLb(0.25);
+        } else if (e.key === "-") {
+          e.preventDefault();
+          stepLb(-0.25);
+        } else if (e.key === "0") {
+          e.preventDefault();
+          lbScale = 1;
+          lbX = 0;
+          lbY = 0;
+          applyLightboxTransform();
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          lbX += 40;
+          applyLightboxTransform();
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          lbX -= 40;
+          applyLightboxTransform();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          lbY += 40;
+          applyLightboxTransform();
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          lbY -= 40;
+          applyLightboxTransform();
+        }
+      }
+    };
+
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    lb.addEventListener("keydown", onLbKeyDown);
     lbCleanup = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      lb.removeEventListener("keydown", onLbKeyDown);
     };
+
+    activateModal(lb, "#lb-close");
 
     stage.addEventListener(
       "wheel",
@@ -1457,19 +1921,33 @@
     openLightboxWithNode("Mermaid Diagram", clone);
   }
 
-  function closeContextMenu() {
+  let contextMenuWired = false;
+
+  function closeContextMenu(restoreFocus = false) {
     const menu = document.getElementById("context-menu");
     if (!menu) return;
     menu.classList.add("hidden");
     menu.innerHTML = "";
+    const target = contextMenuReturnFocus;
+    contextMenuReturnFocus = null;
+    if (restoreFocus) {
+      restoreFocusTarget(target);
+    }
   }
 
   function wireContextMenu() {
+    const menuEl = document.getElementById("context-menu");
+    if (menuEl && !contextMenuWired) {
+      contextMenuWired = true;
+      wireMenuKeyboard(menuEl, { onClose: (restore) => closeContextMenu(restore) });
+    }
+
     document.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       closePopover();
       const menu = document.getElementById("context-menu");
       if (!menu) return;
+      contextMenuReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
       const selectedText = window.getSelection ? window.getSelection().toString() : "";
       const anchor = e.target.closest ? e.target.closest("a[href]") : null;
@@ -1545,8 +2023,8 @@
       menu.innerHTML = items
         .map((it, idx) =>
           it.divider
-            ? '<div class="menu-divider"></div>'
-            : `<button class="menu-item" data-cm-idx="${idx}"><span>${escapeHtml(it.label)}</span>${it.shortcut ? `<span class="menu-shortcut">${escapeHtml(it.shortcut)}</span>` : ""}</button>`
+            ? '<div class="menu-divider" role="separator"></div>'
+            : `<button class="menu-item" type="button" role="menuitem" data-cm-idx="${idx}"><span>${escapeHtml(it.label)}</span>${it.shortcut ? `<span class="menu-shortcut" aria-hidden="true">${escapeHtml(it.shortcut)}</span>` : ""}</button>`
         )
         .join("");
 
@@ -1565,6 +2043,8 @@
           items[idx]?.fn?.();
         });
       });
+
+      menu.querySelector(".menu-item")?.focus();
     });
 
     window.addEventListener("blur", () => closeContextMenu());
@@ -1575,8 +2055,10 @@
   function closePrefsModal() {
     const modal = document.getElementById("prefs-modal");
     if (!modal) return;
+    const wasOpen = !modal.classList.contains("hidden");
     modal.classList.add("hidden");
     modal.innerHTML = "";
+    if (wasOpen) deactivateModal(modal);
   }
 
   function openPrefsModal(tab) {
@@ -1585,12 +2067,24 @@
     closeContextMenu();
     hideLinkPreview();
     if (!cachedFonts) postIpc("list_fonts");
-    renderPrefsModal();
+    renderPrefsModal(true);
   }
 
-  function renderPrefsModal() {
+  function capturePrefsFocusSelector(modal) {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !modal.contains(active)) return null;
+    if (active.id) return `#${active.id}`;
+    for (const attr of ["data-prefs-tab", "data-theme-mode", "data-pref-width", "data-pref-margin"]) {
+      const val = active.getAttribute(attr);
+      if (val) return `[${attr}="${val}"]`;
+    }
+    return null;
+  }
+
+  function renderPrefsModal(isInitialOpen = false) {
     const modal = document.getElementById("prefs-modal");
     if (!modal) return;
+    const restoreSelector = isInitialOpen ? null : capturePrefsFocusSelector(modal);
     const cfg = state.config;
     const print = cfg.print || {};
 
@@ -1606,7 +2100,7 @@
     const navHtml = categories
       .map(
         (c) =>
-          `<button class="prefs-nav-btn ${prefsTab === c.id ? "active" : ""}" data-prefs-tab="${c.id}" type="button">${escapeHtml(c.label)}</button>`
+          `<button class="prefs-nav-btn ${prefsTab === c.id ? "active" : ""}" data-prefs-tab="${c.id}" type="button" ${prefsTab === c.id ? 'aria-current="page"' : ""}>${escapeHtml(c.label)}</button>`
       )
       .join("");
 
@@ -1625,15 +2119,15 @@
 
       panelHtml = `
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Theme Mode</span></div>
-          <div class="seg-group three">
-            <button class="seg-btn ${(cfg.theme || "system") === "system" ? "active" : ""}" data-theme-mode="system" type="button">System</button>
-            <button class="seg-btn ${cfg.theme === "light" ? "active" : ""}" data-theme-mode="light" type="button">Light</button>
-            <button class="seg-btn ${cfg.theme === "dark" ? "active" : ""}" data-theme-mode="dark" type="button">Dark</button>
+          <div class="prefs-row-label" id="lbl-theme-mode"><span>Theme Mode</span></div>
+          <div class="seg-group three" role="group" aria-labelledby="lbl-theme-mode">
+            <button class="seg-btn ${(cfg.theme || "system") === "system" ? "active" : ""}" data-theme-mode="system" type="button" aria-pressed="${(cfg.theme || "system") === "system" ? "true" : "false"}">System</button>
+            <button class="seg-btn ${cfg.theme === "light" ? "active" : ""}" data-theme-mode="light" type="button" aria-pressed="${cfg.theme === "light" ? "true" : "false"}">Light</button>
+            <button class="seg-btn ${cfg.theme === "dark" ? "active" : ""}" data-theme-mode="dark" type="button" aria-pressed="${cfg.theme === "dark" ? "true" : "false"}">Dark</button>
           </div>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Color Theme</span></div>
+          <label class="prefs-row-label" for="pref-color-theme"><span>Color Theme</span></label>
           <select class="pop-select" id="pref-color-theme">${themeOpts}</select>
           <div class="prefs-desc">Add custom <code>.css</code> themes in <code>%APPDATA%\\GlimpseMD\\themes</code> or override styles in <code>custom.css</code>.</div>
           <div class="prefs-actions-row">
@@ -1684,30 +2178,39 @@
         return `<optgroup label="Monospace">${monoOpts}</optgroup>${extraOpts ? `<optgroup label="All Installed Fonts">${extraOpts}</optgroup>` : ""}`;
       })();
 
+      const tocFontSize = cfg.toc_font_size || 13;
       panelHtml = `
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Body Font</span></div>
+          <label class="prefs-row-label" for="pref-body-font"><span>Body Font</span></label>
           <select class="pop-select" id="pref-body-font">${bodyOpts}</select>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Code Font</span></div>
+          <label class="prefs-row-label" for="pref-code-font"><span>Code Font</span></label>
           <select class="pop-select" id="pref-code-font">${codeOpts}</select>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Base Font Size</span><span>${cfg.base_font_size}px</span></div>
-          <div class="seg-group three">
-            <button class="seg-btn" id="pref-fs-dec" type="button">−</button>
-            <button class="seg-btn" id="pref-fs-reset" type="button">16px</button>
-            <button class="seg-btn" id="pref-fs-inc" type="button">+</button>
+          <div class="prefs-row-label" id="lbl-base-fs"><span>Base Font Size</span><span>${cfg.base_font_size}px</span></div>
+          <div class="seg-group three" role="group" aria-labelledby="lbl-base-fs">
+            <button class="seg-btn" id="pref-fs-dec" type="button" aria-label="Decrease base font size">−</button>
+            <button class="seg-btn" id="pref-fs-reset" type="button" aria-label="Reset base font size to 16px">16px</button>
+            <button class="seg-btn" id="pref-fs-inc" type="button" aria-label="Increase base font size">+</button>
           </div>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Reading Width</span></div>
-          <div class="seg-group">
-            <button class="seg-btn ${cfg.reading_width === "narrow" ? "active" : ""}" data-pref-width="narrow" type="button">Narrow</button>
-            <button class="seg-btn ${cfg.reading_width === "standard" ? "active" : ""}" data-pref-width="standard" type="button">Std</button>
-            <button class="seg-btn ${cfg.reading_width === "wide" ? "active" : ""}" data-pref-width="wide" type="button">Wide</button>
-            <button class="seg-btn ${cfg.reading_width === "full" ? "active" : ""}" data-pref-width="full" type="button">Full</button>
+          <div class="prefs-row-label" id="lbl-toc-fs"><span>Outline / TOC Font Size</span><span>${tocFontSize}px</span></div>
+          <div class="seg-group three" role="group" aria-labelledby="lbl-toc-fs">
+            <button class="seg-btn" id="pref-toc-fs-dec" type="button" aria-label="Decrease outline font size">−</button>
+            <button class="seg-btn" id="pref-toc-fs-reset" type="button" aria-label="Reset outline font size to 13px">13px</button>
+            <button class="seg-btn" id="pref-toc-fs-inc" type="button" aria-label="Increase outline font size">+</button>
+          </div>
+        </div>
+        <div class="prefs-row">
+          <div class="prefs-row-label" id="lbl-reading-width"><span>Reading Width</span></div>
+          <div class="seg-group" role="group" aria-labelledby="lbl-reading-width">
+            <button class="seg-btn ${cfg.reading_width === "narrow" ? "active" : ""}" data-pref-width="narrow" type="button" aria-pressed="${cfg.reading_width === "narrow" ? "true" : "false"}">Narrow</button>
+            <button class="seg-btn ${cfg.reading_width === "standard" ? "active" : ""}" data-pref-width="standard" type="button" aria-pressed="${cfg.reading_width === "standard" ? "true" : "false"}">Std</button>
+            <button class="seg-btn ${cfg.reading_width === "wide" ? "active" : ""}" data-pref-width="wide" type="button" aria-pressed="${cfg.reading_width === "wide" ? "true" : "false"}">Wide</button>
+            <button class="seg-btn ${cfg.reading_width === "full" ? "active" : ""}" data-pref-width="full" type="button" aria-pressed="${cfg.reading_width === "full" ? "true" : "false"}">Full</button>
           </div>
         </div>
         <div class="prefs-row">
@@ -1767,14 +2270,14 @@
           <div class="prefs-desc">When disabled, clicking any local non-Markdown file reveals it in File Explorer instead of launching it.</div>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Allowed File Extensions</span></div>
+          <label class="prefs-row-label" for="pref-allowed-exts"><span>Allowed File Extensions</span></label>
           <div class="prefs-desc">Comma- or whitespace-separated extensions opened directly when enabled above. Executable, script, shortcut, and macro extensions (such as <code>exe</code>, <code>ps1</code>, <code>bat</code>, <code>lnk</code>) are always blocked and reveal in Explorer.</div>
           <textarea class="prefs-textarea" id="pref-allowed-exts" spellcheck="false" ${openSafe ? "" : "disabled"}>${escapeHtml(allowedExts.join(", "))}</textarea>
           <div class="prefs-actions-row">
             <button class="about-btn about-btn-primary" id="pref-save-exts" type="button" ${openSafe ? "" : "disabled"}>Apply Extensions</button>
             <button class="about-btn" id="pref-reset-exts" type="button" ${openSafe ? "" : "disabled"}>Reset to Defaults</button>
           </div>
-          <div class="prefs-notice" id="pref-ext-feedback"></div>
+          <div class="prefs-notice" id="pref-ext-feedback" role="status" aria-live="polite"></div>
         </div>
       `;
     } else if (prefsTab === "print") {
@@ -1795,19 +2298,19 @@
           </label>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Print Font Scale</span><span>${print.font_scale || 100}%</span></div>
-          <div class="seg-group three">
-            <button class="seg-btn" id="pref-pr-scale-dec" type="button">−</button>
-            <button class="seg-btn" id="pref-pr-scale-reset" type="button">100%</button>
-            <button class="seg-btn" id="pref-pr-scale-inc" type="button">+</button>
+          <div class="prefs-row-label" id="lbl-print-scale"><span>Print Font Scale</span><span>${print.font_scale || 100}%</span></div>
+          <div class="seg-group three" role="group" aria-labelledby="lbl-print-scale">
+            <button class="seg-btn" id="pref-pr-scale-dec" type="button" aria-label="Decrease print font scale">−</button>
+            <button class="seg-btn" id="pref-pr-scale-reset" type="button" aria-label="Reset print font scale to 100%">100%</button>
+            <button class="seg-btn" id="pref-pr-scale-inc" type="button" aria-label="Increase print font scale">+</button>
           </div>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label"><span>Page Margins</span></div>
-          <div class="seg-group three">
-            <button class="seg-btn ${(print.margins || "normal") === "compact" ? "active" : ""}" data-pref-margin="compact" type="button">Compact</button>
-            <button class="seg-btn ${(print.margins || "normal") === "normal" ? "active" : ""}" data-pref-margin="normal" type="button">Normal</button>
-            <button class="seg-btn ${(print.margins || "normal") === "wide" ? "active" : ""}" data-pref-margin="wide" type="button">Wide</button>
+          <div class="prefs-row-label" id="lbl-page-margins"><span>Page Margins</span></div>
+          <div class="seg-group three" role="group" aria-labelledby="lbl-page-margins">
+            <button class="seg-btn ${(print.margins || "normal") === "compact" ? "active" : ""}" data-pref-margin="compact" type="button" aria-pressed="${(print.margins || "normal") === "compact" ? "true" : "false"}">Compact</button>
+            <button class="seg-btn ${(print.margins || "normal") === "normal" ? "active" : ""}" data-pref-margin="normal" type="button" aria-pressed="${(print.margins || "normal") === "normal" ? "true" : "false"}">Normal</button>
+            <button class="seg-btn ${(print.margins || "normal") === "wide" ? "active" : ""}" data-pref-margin="wide" type="button" aria-pressed="${(print.margins || "normal") === "wide" ? "true" : "false"}">Wide</button>
           </div>
         </div>
       `;
@@ -1828,7 +2331,7 @@
       <div class="prefs-card">
         <div class="prefs-header">
           <h2>Preferences</h2>
-          <button class="tb-btn" id="prefs-close" title="Close (Esc)" type="button">✕</button>
+          <button class="tb-btn" id="prefs-close" title="Close (Esc)" aria-label="Close preferences" type="button">✕</button>
         </div>
         <div class="prefs-body">
           <nav class="prefs-nav" aria-label="Preference sections">${navHtml}</nav>
@@ -1842,10 +2345,20 @@
       if (e.target === modal) closePrefsModal();
     };
     modal.querySelector("#prefs-close")?.addEventListener("click", () => closePrefsModal());
-    modal.querySelectorAll("[data-prefs-tab]").forEach((btn) => {
+    const navButtons = Array.from(modal.querySelectorAll("[data-prefs-tab]"));
+    navButtons.forEach((btn, idx) => {
       btn.addEventListener("click", () => {
         prefsTab = btn.getAttribute("data-prefs-tab") || "appearance";
         renderPrefsModal();
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          navButtons[(idx + 1) % navButtons.length]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          navButtons[(idx - 1 + navButtons.length) % navButtons.length]?.focus();
+        }
       });
     });
 
@@ -1886,16 +2399,38 @@
       if (sourceMode) renderSourceView();
     });
     modal.querySelector("#pref-fs-dec")?.addEventListener("click", () => {
-      updateConfig({ base_font_size: Math.max(12, cfg.base_font_size - 1) });
+      const next = Math.max(12, cfg.base_font_size - 1);
+      updateConfig({ base_font_size: next });
       renderPrefsModal();
+      announce(`Base font size ${next}px`);
     });
     modal.querySelector("#pref-fs-reset")?.addEventListener("click", () => {
       updateConfig({ base_font_size: 16 });
       renderPrefsModal();
+      announce("Base font size 16px");
     });
     modal.querySelector("#pref-fs-inc")?.addEventListener("click", () => {
-      updateConfig({ base_font_size: Math.min(24, cfg.base_font_size + 1) });
+      const next = Math.min(24, cfg.base_font_size + 1);
+      updateConfig({ base_font_size: next });
       renderPrefsModal();
+      announce(`Base font size ${next}px`);
+    });
+    modal.querySelector("#pref-toc-fs-dec")?.addEventListener("click", () => {
+      const next = Math.max(10, (cfg.toc_font_size || 13) - 1);
+      updateConfig({ toc_font_size: next });
+      renderPrefsModal();
+      announce(`Outline font size ${next}px`);
+    });
+    modal.querySelector("#pref-toc-fs-reset")?.addEventListener("click", () => {
+      updateConfig({ toc_font_size: 13 });
+      renderPrefsModal();
+      announce("Outline font size 13px");
+    });
+    modal.querySelector("#pref-toc-fs-inc")?.addEventListener("click", () => {
+      const next = Math.min(20, (cfg.toc_font_size || 13) + 1);
+      updateConfig({ toc_font_size: next });
+      renderPrefsModal();
+      announce(`Outline font size ${next}px`);
     });
     modal.querySelectorAll("[data-pref-width]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2001,16 +2536,21 @@
       updateConfig({ print: { include_frontmatter: e.target.checked } });
     });
     modal.querySelector("#pref-pr-scale-dec")?.addEventListener("click", () => {
-      updateConfig({ print: { font_scale: Math.max(50, (print.font_scale || 100) - 10) } });
+      const next = Math.max(50, (print.font_scale || 100) - 10);
+      updateConfig({ print: { font_scale: next } });
       renderPrefsModal();
+      announce(`Print font scale ${next}%`);
     });
     modal.querySelector("#pref-pr-scale-reset")?.addEventListener("click", () => {
       updateConfig({ print: { font_scale: 100 } });
       renderPrefsModal();
+      announce("Print font scale 100%");
     });
     modal.querySelector("#pref-pr-scale-inc")?.addEventListener("click", () => {
-      updateConfig({ print: { font_scale: Math.min(200, (print.font_scale || 100) + 10) } });
+      const next = Math.min(200, (print.font_scale || 100) + 10);
+      updateConfig({ print: { font_scale: next } });
       renderPrefsModal();
+      announce(`Print font scale ${next}%`);
     });
     modal.querySelectorAll("[data-pref-margin]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2026,13 +2566,24 @@
     modal.querySelector("#pref-default-apps")?.addEventListener("click", () => {
       postIpc("open_default_apps");
     });
+
+    if (isInitialOpen) {
+      activateModal(modal, "#prefs-close");
+    } else if (restoreSelector) {
+      const target = modal.querySelector(restoreSelector);
+      if (target && !target.disabled && typeof target.focus === "function") {
+        target.focus({ preventScroll: true });
+      }
+    }
   }
 
   function closeAboutModal() {
     const modal = document.getElementById("about-modal");
     if (!modal) return;
+    const wasOpen = !modal.classList.contains("hidden");
     modal.classList.add("hidden");
     modal.innerHTML = "";
+    if (wasOpen) deactivateModal(modal);
   }
 
   function openAboutModal() {
@@ -2050,14 +2601,14 @@
             <h2 class="about-title">GlimpseMD</h2>
             <span class="about-version">v${ver}</span>
           </div>
-          <button class="tb-btn" id="about-close" title="Close (Esc)">✕</button>
+          <button class="tb-btn" id="about-close" type="button" title="Close (Esc)" aria-label="Close about dialog">✕</button>
         </div>
         <p class="about-desc">Fast, lightweight, offline Markdown viewer for Windows with GitHub Flavored Markdown, KaTeX math, Mermaid diagrams, and native printing.</p>
         <div class="about-actions">
           <button class="about-btn about-btn-primary" id="btn-check-updates" type="button">Check for Updates…</button>
           <button class="about-btn" id="btn-about-repo" type="button">GitHub Repository</button>
         </div>
-        <div class="about-update-status hidden" id="about-update-status"></div>
+        <div class="about-update-status hidden" id="about-update-status" role="status" aria-live="polite"></div>
         <div class="about-credits">
           Licensed under MIT. Built with Rust, tao/wry (WebView2), comrak, syntect/two-face, ammonia, KaTeX, and Mermaid.
         </div>
@@ -2065,9 +2616,9 @@
     `;
     modal.classList.remove("hidden");
 
-    modal.addEventListener("click", (e) => {
+    modal.onclick = (e) => {
       if (e.target === modal) closeAboutModal();
-    });
+    };
     modal.querySelector("#about-close")?.addEventListener("click", () => closeAboutModal());
     modal.querySelector("#btn-about-repo")?.addEventListener("click", () => {
       if (state.repo_url) postIpc("open_external", { url: state.repo_url });
@@ -2082,6 +2633,8 @@
       }
       postIpc("check_updates");
     });
+
+    activateModal(modal, "#btn-check-updates");
   }
 
   window.__glimpsemdUpdateResult = (res) => {
@@ -2141,25 +2694,31 @@
         }
         const cm = document.getElementById("context-menu");
         if (cm && !cm.classList.contains("hidden")) {
-          closeContextMenu();
+          closeContextMenu(true);
           return;
         }
         if (activePopover) {
-          closePopover();
+          closePopover(true);
           return;
         }
         const findBar = document.getElementById("find-bar");
         if (findBar && !findBar.classList.contains("hidden")) {
-          closeFindBar();
+          closeFindBar(true);
           return;
         }
       }
+      if (activeModalEl) return;
+      const inEditable =
+        e.target instanceof HTMLElement &&
+        Boolean(e.target.closest("input, textarea, select, [contenteditable]"));
       if (e.key === "F11" || (ctrl && !e.shiftKey && key === "b")) {
         e.preventDefault();
         if (e.key === "F11") {
           postIpc("toggle_fullscreen");
         } else {
-          updateConfig({ toolbar_visible: !state.config.toolbar_visible });
+          const next = !state.config.toolbar_visible;
+          updateConfig({ toolbar_visible: next });
+          announce(next ? "Toolbar shown" : "Toolbar hidden");
         }
         return;
       }
@@ -2180,7 +2739,7 @@
       }
       if (ctrl && e.shiftKey && key === "o") {
         e.preventDefault();
-        if (!state.is_empty) updateConfig({ toc_open: !state.config.toc_open });
+        toggleToc();
         return;
       }
       if (ctrl && !e.shiftKey && key === "u") {
@@ -2210,7 +2769,7 @@
       }
       if (ctrl && e.shiftKey && key === "p") {
         e.preventDefault();
-        updateConfig({ always_on_top: !state.config.always_on_top });
+        toggleAlwaysOnTop();
         return;
       }
       if (ctrl && !e.shiftKey && key === "t") {
@@ -2252,15 +2811,21 @@
       }
       if (ctrl && e.key === "0") {
         e.preventDefault();
-        updateConfig({ zoom_percent: 100 });
+        resetZoom();
         return;
       }
-      if (e.key === "BrowserBack" || (e.altKey && !e.ctrlKey && e.key === "ArrowLeft")) {
+      if (
+        e.key === "BrowserBack" ||
+        (!inEditable && e.altKey && !e.ctrlKey && e.key === "ArrowLeft")
+      ) {
         e.preventDefault();
         navigateHistory("back");
         return;
       }
-      if (e.key === "BrowserForward" || (e.altKey && !e.ctrlKey && e.key === "ArrowRight")) {
+      if (
+        e.key === "BrowserForward" ||
+        (!inEditable && e.altKey && !e.ctrlKey && e.key === "ArrowRight")
+      ) {
         e.preventDefault();
         navigateHistory("forward");
       }
@@ -2343,6 +2908,7 @@
         pane.scrollTop = scrollTop;
       });
     }
+    announce("Document reloaded");
   };
 
   window.__glimpsemdSystemTheme = (isDark) => {
@@ -2428,14 +2994,15 @@
       toggleSourceView(false);
     }
     const pane = document.getElementById("reader-pane");
+    const behavior = prefersReducedMotion() ? "auto" : "smooth";
     if (typeof payload.scroll_y === "number" && pane) {
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
-      pane.scrollTo({ top: Math.max(0, payload.scroll_y), behavior: "smooth" });
+      pane.scrollTo({ top: Math.max(0, payload.scroll_y), behavior });
     } else if (payload.fragment) {
-      scrollToAnchor(payload.fragment, true);
+      scrollToAnchor(payload.fragment, true, true);
     } else if (pane) {
-      pane.scrollTo({ top: 0, behavior: "smooth" });
+      pane.scrollTo({ top: 0, behavior });
     }
   };
 
@@ -2461,6 +3028,14 @@
   renderTabBar();
   wireShortcuts();
   wireContextMenu();
+  document.getElementById("skip-link")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const pane = document.getElementById("reader-pane");
+    if (pane) {
+      pane.focus({ preventScroll: true });
+      pane.scrollTop = 0;
+    }
+  });
 
   if (state.is_empty) {
     renderEmptyState();

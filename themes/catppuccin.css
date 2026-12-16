@@ -8,11 +8,11 @@ html[data-theme="light"] {
   --bg-hover: #ccd0da;
   --bg-active: rgba(30, 102, 245, 0.14);
   --text: #4c4f69;
-  --text-muted: #6c6f85;
+  --text-muted: #5c5f77;
   --border: #ccd0da;
   --border-muted: #dce0e8;
-  --accent: #1e66f5;
-  --accent-fg: #eff1f5;
+  --accent: #1659e0;
+  --accent-fg: #ffffff;
   --code-bg: #e6e9ef;
   --inline-code-bg: rgba(108, 111, 133, 0.14);
   --quote-border: #bcc0cc;
@@ -21,7 +21,7 @@ html[data-theme="light"] {
   --find-bg: #df8e1d;
   --find-active-bg: #fe640b;
   --find-active-fg: #eff1f5;
-  --alert-note: #1e66f5;
+  --alert-note: #1659e0;
   --alert-tip: #40a02b;
   --alert-important: #8839ef;
   --alert-warning: #df8e1d;
