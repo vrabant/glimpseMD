@@ -10,7 +10,7 @@ repository = "https://github.com/vrabant/glimpseMD"
 [dependencies]
 tao = "0.38"
 wry = "0.58"
-comrak = "0.55"
+comrak = "1.4"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 ammonia = "4"
