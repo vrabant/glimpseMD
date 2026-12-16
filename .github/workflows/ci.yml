@@ -52,10 +52,9 @@ jobs:
           $tempManifest = Join-Path $env:RUNNER_TEMP "winget-validate"
           Copy-Item -Path "packaging\winget" -Destination $tempManifest -Recurse -Force
           $installerFile = Join-Path $tempManifest "GlimpseMD.GlimpseMD.installer.yaml"
-          $dummySha = "0" * 64
           $updated = (Get-Content -Raw $installerFile) `
-            -replace "REPLACE_WITH_X64_RELEASE_SHA256", $dummySha `
-            -replace "REPLACE_WITH_ARM64_RELEASE_SHA256", $dummySha
+            -replace "REPLACE_WITH_X64_RELEASE_SHA256", ("0" * 64) `
+            -replace "REPLACE_WITH_ARM64_RELEASE_SHA256", ("1" * 64)
           Set-Content -Path $installerFile -Value $updated -NoNewline
           winget validate --manifest $tempManifest --disable-interactivity
 
