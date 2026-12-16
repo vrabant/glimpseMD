@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+      - name: Setup Biome
+        uses: biomejs/setup-biome@v2
+        with:
+          version: "2.6.11"
+
+      - name: Lint frontend assets with Biome
+        run: biome lint assets/viewer.js assets/viewer.css themes
+
+      - name: Validate Winget manifest
+        shell: pwsh
+        run: |
+          $tempManifest = Join-Path $env:RUNNER_TEMP "winget-validate"
+          Copy-Item -Path "packaging\winget" -Destination $tempManifest -Recurse -Force
+          $installerFile = Join-Path $tempManifest "GlimpseMD.GlimpseMD.installer.yaml"
+          $dummySha = "0" * 64
+          $updated = (Get-Content -Raw $installerFile) `
+            -replace "REPLACE_WITH_X64_RELEASE_SHA256", $dummySha `
+            -replace "REPLACE_WITH_ARM64_RELEASE_SHA256", $dummySha
+          Set-Content -Path $installerFile -Value $updated -NoNewline
+          winget validate --manifest $tempManifest --disable-interactivity
+
+  security-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Run RustSec audit
+        run: cargo audit

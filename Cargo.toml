@@ -1,0 +1,50 @@
+[package]
+name = "glimpsemd"
+version = "0.1.0"
+edition = "2021"
+description = "Fast, single-binary offline Markdown viewer for Windows"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/vrabant/glimpseMD"
+
+[dependencies]
+tao = "0.38"
+wry = "0.58"
+comrak = "0.55"
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+ammonia = "4"
+notify = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+dirs = "6"
+rfd = "0.17"
+percent-encoding = "2"
+flate2 = "1"
+getrandom = "0.3"
+base64 = "0.22"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

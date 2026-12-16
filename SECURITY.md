@@ -1,0 +1,26 @@
+# Security Policy
+
+## Supported Versions
+
+| Version | Supported |
+| --- | --- |
+| 0.1.x | Yes |
+
+## Reporting a Vulnerability
+
+Please **do not** open a public GitHub issue for security vulnerabilities.
+
+Instead, report vulnerabilities privately through GitHub Security Advisories:
+https://github.com/vrabant/glimpseMD/security/advisories/new
+
+Include a clear description of the issue, reproduction steps (or a sample Markdown file), and the affected version.
+
+## Security Architecture Summary
+
+GlimpseMD treats opened Markdown files as untrusted input:
+- HTML is sanitized in Rust via `ammonia`, stripping active content (`<script>`, `<iframe>`, event handlers, unsafe URLs) and prefixing user-supplied `id` attributes with `user-content-` to prevent DOM clobbering.
+- Every render uses a strict per-render nonce Content Security Policy (`default-src 'none'; script-src 'nonce-...'`).
+- Local media requests (`mdfile://`) are limited to allowlisted image MIME types, bounded in file size, confined to the `.git` repository root (or up to 2 non-root parent directories outside a repo), and served with `X-Content-Type-Options: nosniff`.
+- UNC shares and raw device paths (`\\server\share\...`, `\\?\GLOBALROOT\...`, `\\.\...`) are blocked before filesystem canonicalization.
+- Single-instance named pipes restrict connections to local clients (`PIPE_REJECT_REMOTE_CLIENTS`) and the current user's SID.
+- Dangerous executable, script, shortcut, and web-archive extensions are permanently non-overridable and reveal safely in File Explorer instead of launching.
