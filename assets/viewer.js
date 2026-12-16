@@ -713,7 +713,9 @@
     const docEl = document.getElementById("doc-content");
     if (!docEl) return;
     const clone = docEl.cloneNode(true);
-    clone.querySelectorAll(".code-copy-btn").forEach((b) => b.remove());
+    clone.querySelectorAll(".code-copy-btn").forEach((b) => {
+      b.remove();
+    });
     clone.querySelectorAll("mark.find-match").forEach((mark) => {
       const parent = mark.parentNode;
       if (parent) {
@@ -750,7 +752,7 @@
       btn.textContent = "Copy";
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        copyText(codeEl.innerText, btn);
+        copyText(codeEl.textContent || "", btn);
       });
       pre.appendChild(btn);
     });

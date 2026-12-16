@@ -18,7 +18,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "a11y": "off",
       "complexity": {
         "noForEach": "off",
@@ -29,6 +29,9 @@
         "noDescendingSpecificity": "off",
         "noNonNullAssertion": "off",
         "useTemplate": "off"
+      },
+      "suspicious": {
+        "noRedundantUseStrict": "off"
       }
     }
   }
