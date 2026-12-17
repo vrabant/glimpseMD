@@ -178,8 +178,6 @@ This program will not transfer any information to other networked systems unless
 
 Official release binaries are built exclusively via GitHub Actions from [https://github.com/vrabant/glimpseMD](https://github.com/vrabant/glimpseMD) with SLSA build-provenance attestations.
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
 ### Team Roles
 - **Committers and Reviewers:** Repository administrators of `vrabant/glimpseMD` (`@vrabant`). All external pull requests are reviewed by a maintainer before merging.
 - **Approvers:** Repository administrators of `vrabant/glimpseMD` (`@vrabant`), responsible for approving release builds for signing.
