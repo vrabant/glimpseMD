@@ -163,6 +163,31 @@ The release binary is output to `target/release/glimpsemd`.
 
 ---
 
+## Privacy Policy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+- **Zero telemetry:** GlimpseMD collects no analytics, usage metrics, crash reports, or personal data. All preferences and local recent-file history remain on your device.
+- **User-initiated network requests only:**
+  - Opening a Markdown file that references remote `https://` images loads those images over HTTPS; you can disable this completely by enabling **Strict Offline Mode** under **Preferences → Security**.
+  - Clicking **Check for Updates…** in the **About** dialog sends a single HTTPS request to the GitHub Releases API (`https://api.github.com/repos/vrabant/glimpseMD/releases/latest`) to check the latest tag.
+
+---
+
+## Code Signing Policy
+
+Official release binaries are built exclusively via GitHub Actions from [https://github.com/vrabant/glimpseMD](https://github.com/vrabant/glimpseMD) with SLSA build-provenance attestations.
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+### Team Roles
+- **Committers and Reviewers:** Repository administrators of `vrabant/glimpseMD` (`@vrabant`). All external pull requests are reviewed by a maintainer before merging.
+- **Approvers:** Repository administrators of `vrabant/glimpseMD` (`@vrabant`), responsible for approving release builds for signing.
+
+All accounts with commit, review, or signing-approval privileges enforce two-factor authentication (2FA).
+
+---
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
