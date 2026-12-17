@@ -9,6 +9,7 @@
   const isWindows = (state.platform || "windows") === "windows";
   const fileManagerLabel = isWindows ? "Explorer" : "File Manager";
   const mdappOrigin = state.mdapp_origin || "http://mdapp.localhost";
+  const mdfileOrigin = state.mdfile_origin || "http://mdfile.localhost";
   let sourceMode = false;
   let activePopover = null;
   let popoverReturnAnchorId = null;
@@ -200,6 +201,22 @@
   function currentScrollY() {
     const pane = document.getElementById("reader-pane");
     return Math.max(0, Math.round(pane ? pane.scrollTop : 0));
+  }
+
+  let scrollSaveTimer = 0;
+
+  function scheduleSaveScroll() {
+    if (state.is_empty || sourceMode || state.config.remember_scroll_position === false) return;
+    if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(() => {
+      scrollSaveTimer = 0;
+      postIpc("save_scroll", { scroll_y: currentScrollY() });
+    }, 800);
+  }
+
+  function exportBaseName(suffix) {
+    const stem = (state.file_name || "document").replace(/\.[^.]+$/, "");
+    return suffix ? `${stem}-${suffix}` : stem;
   }
 
   function navigateHistory(dir) {
@@ -475,7 +492,13 @@
     }
   });
 
+  let cleanupTabDrag = null;
+  let suppressTabClickUntil = 0;
+
   function renderTabBar() {
+    if (typeof cleanupTabDrag === "function") {
+      cleanupTabDrag();
+    }
     const bar = document.getElementById("tab-bar");
     if (!bar) return;
     const prevActiveEl =
@@ -507,6 +530,7 @@
     tabEls.forEach((el, idx) => {
       const id = Number(el.getAttribute("data-tab-id"));
       el.addEventListener("click", () => {
+        if (Date.now() < suppressTabClickUntil) return;
         if (!el.classList.contains("active")) {
           postIpc("switch_tab", { id, from_scroll_y: currentScrollY() });
         }
@@ -517,9 +541,116 @@
           postIpc("close_tab", { id });
         }
       });
+      if (tabs.length >= 2) {
+        el.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          if (e.target instanceof Element && e.target.closest(".tab-close")) return;
+          if (typeof cleanupTabDrag === "function") cleanupTabDrag();
+
+          const fromId = id;
+          const fromIdx = idx;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          let started = false;
+          let targetId = null;
+
+          const cleanup = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onCancel);
+            window.removeEventListener("keydown", onKey, true);
+            cleanupTabDrag = null;
+            el.classList.remove("tab-dragging");
+            tabEls.forEach((t) => {
+              t.classList.remove("tab-drop-before", "tab-drop-after");
+            });
+            document.body.classList.remove("tabs-reordering");
+          };
+
+          const onMove = (ev) => {
+            if (!started) {
+              if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+              started = true;
+              el.classList.add("tab-dragging");
+              document.body.classList.add("tabs-reordering");
+            }
+            const rects = tabEls.map((t) => t.getBoundingClientRect());
+            let candIdx = rects.findIndex((r) => ev.clientX >= r.left && ev.clientX <= r.right);
+            if (candIdx === -1 && rects.length > 0) {
+              if (ev.clientX < rects[0].left) {
+                candIdx = 0;
+              } else if (ev.clientX > rects[rects.length - 1].right) {
+                candIdx = rects.length - 1;
+              } else {
+                let bestDist = Infinity;
+                rects.forEach((r, rIdx) => {
+                  const mid = (r.left + r.right) / 2;
+                  const dist = Math.abs(ev.clientX - mid);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    candIdx = rIdx;
+                  }
+                });
+              }
+            }
+            tabEls.forEach((t) => {
+              t.classList.remove("tab-drop-before", "tab-drop-after");
+            });
+            if (candIdx >= 0 && candIdx !== fromIdx) {
+              const candEl = tabEls[candIdx];
+              targetId = Number(candEl.getAttribute("data-tab-id"));
+              candEl.classList.add(candIdx < fromIdx ? "tab-drop-before" : "tab-drop-after");
+            } else {
+              targetId = null;
+            }
+          };
+
+          const onUp = (ev) => {
+            if (ev.button !== 0) return;
+            const didStart = started;
+            const dropTarget = targetId;
+            cleanup();
+            if (didStart) {
+              suppressTabClickUntil = Date.now() + 250;
+              if (dropTarget !== null && dropTarget !== fromId) {
+                postIpc("reorder_tab", { from_id: fromId, to_id: dropTarget });
+              }
+            }
+          };
+
+          const onCancel = () => {
+            if (started) suppressTabClickUntil = Date.now() + 250;
+            cleanup();
+          };
+
+          const onKey = (ev) => {
+            if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (started) suppressTabClickUntil = Date.now() + 250;
+              cleanup();
+            }
+          };
+
+          cleanupTabDrag = cleanup;
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+          window.addEventListener("pointercancel", onCancel);
+          window.addEventListener("keydown", onKey, true);
+        });
+      }
       el.addEventListener("keydown", (e) => {
         if (e.target !== el) return;
-        if (e.key === "ArrowRight") {
+        if (e.altKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          if (tabs.length >= 2) {
+            const targetIdx = idx + (e.key === "ArrowLeft" ? -1 : 1);
+            if (targetIdx >= 0 && targetIdx < tabs.length) {
+              e.preventDefault();
+              postIpc("reorder_tab", { from_id: id, to_id: tabs[targetIdx].id });
+              announce(e.key === "ArrowLeft" ? "Moved tab left." : "Moved tab right.");
+            }
+          }
+        } else if (e.key === "ArrowRight") {
           e.preventDefault();
           tabEls[(idx + 1) % tabEls.length]?.focus();
         } else if (e.key === "ArrowLeft") {
@@ -1545,6 +1676,76 @@
     });
   }
 
+  function serializeMermaidSvg(svgEl) {
+    if (!svgEl) return "";
+    const clone = svgEl.cloneNode(true);
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+    const rect = svgEl.getBoundingClientRect();
+    const vb = svgEl.viewBox?.baseVal;
+    const width = Math.max(1, Math.ceil((vb && vb.width > 0 ? vb.width : rect.width) || 600));
+    const height = Math.max(1, Math.ceil((vb && vb.height > 0 ? vb.height : rect.height) || 400));
+    clone.setAttribute("width", String(width));
+    clone.setAttribute("height", String(height));
+    clone.style.maxWidth = "";
+    const serializer = new XMLSerializer();
+    return `<?xml version="1.0" encoding="UTF-8"?>\n${serializer.serializeToString(clone)}`;
+  }
+
+  function exportMermaidSvg(svgEl, baseName) {
+    const svgText = serializeMermaidSvg(svgEl);
+    if (!svgText) return;
+    postIpc("save_exported_file", {
+      kind: "svg",
+      default_name: `${baseName}.svg`,
+      utf8: svgText,
+    });
+  }
+
+  function exportMermaidPng(svgEl, baseName) {
+    const svgText = serializeMermaidSvg(svgEl);
+    if (!svgText) return;
+    const rect = svgEl.getBoundingClientRect();
+    const vb = svgEl.viewBox?.baseVal;
+    const width = Math.max(1, Math.ceil((vb && vb.width > 0 ? vb.width : rect.width) || 600));
+    const height = Math.max(1, Math.ceil((vb && vb.height > 0 ? vb.height : rect.height) || 400));
+    const scale = 2;
+    const bytes = new TextEncoder().encode(svgText);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    const svgDataUrl = `data:image/svg+xml;base64,${btoa(bin)}`;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(8192, width * scale);
+        canvas.height = Math.min(8192, height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const bg = getComputedStyle(document.body).backgroundColor || "#ffffff";
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/png");
+        const prefix = "data:image/png;base64,";
+        if (!dataUrl.startsWith(prefix)) return;
+        postIpc("save_exported_file", {
+          kind: "png",
+          default_name: `${baseName}.png`,
+          base64: dataUrl.slice(prefix.length),
+        });
+      } catch (_) {
+        announce("PNG export failed for this diagram; try Save SVG instead.");
+      }
+    };
+    img.onerror = () => {
+      announce("PNG export failed for this diagram; try Save SVG instead.");
+    };
+    img.src = svgDataUrl;
+  }
+
   function renderMermaid(themeOverride) {
     if (!window.mermaid) return Promise.resolve();
     const root = document.getElementById("doc-content");
@@ -1557,9 +1758,12 @@
       startOnLoad: false,
       theme,
       securityLevel: "strict",
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
     });
 
-    blocks.forEach((el) => {
+    blocks.forEach((el, idx) => {
+      el.dataset.mermaidIndex = String(idx + 1);
       if (!el.dataset.mermaidSource) {
         el.dataset.mermaidSource = el.textContent || "";
       } else {
@@ -1571,13 +1775,37 @@
     try {
       return Promise.resolve(window.mermaid.run({ nodes: blocks }))
         .then(() => {
-          blocks.forEach((el) => {
+          blocks.forEach((el, idx) => {
             const svg = el.querySelector("svg");
             if (svg) {
               el.setAttribute("tabindex", "0");
               el.setAttribute("role", "button");
               el.setAttribute("aria-label", "Mermaid diagram, open zoomed view");
               svg.setAttribute("aria-hidden", "true");
+              const baseName = exportBaseName(`diagram-${idx + 1}`);
+              const actions = document.createElement("div");
+              actions.className = "mermaid-actions";
+              const btnSvg = document.createElement("button");
+              btnSvg.type = "button";
+              btnSvg.className = "mermaid-action-btn";
+              btnSvg.textContent = "Save SVG";
+              btnSvg.title = "Save diagram as SVG";
+              btnSvg.addEventListener("click", (e) => {
+                e.stopPropagation();
+                exportMermaidSvg(svg, baseName);
+              });
+              const btnPng = document.createElement("button");
+              btnPng.type = "button";
+              btnPng.className = "mermaid-action-btn";
+              btnPng.textContent = "Save PNG";
+              btnPng.title = "Save diagram as PNG";
+              btnPng.addEventListener("click", (e) => {
+                e.stopPropagation();
+                exportMermaidPng(svg, baseName);
+              });
+              actions.appendChild(btnSvg);
+              actions.appendChild(btnPng);
+              el.appendChild(actions);
             }
           });
         })
@@ -2039,7 +2267,14 @@
 
     const pane = document.getElementById("reader-pane");
     if (pane) {
-      pane.addEventListener("scroll", () => hideLinkPreview(), { passive: true });
+      pane.addEventListener(
+        "scroll",
+        () => {
+          hideLinkPreview();
+          scheduleSaveScroll();
+        },
+        { passive: true }
+      );
     }
     window.addEventListener("blur", () => hideLinkPreview());
 
@@ -2091,6 +2326,8 @@
         openLightboxFromImage(img);
         return;
       }
+
+      if (e.target.closest("button")) return;
 
       const mermaidPre = e.target.closest("pre.mermaid");
       if (mermaidPre && mermaidPre.querySelector("svg")) {
@@ -2180,7 +2417,7 @@
     if (wasOpen) deactivateModal(lb);
   }
 
-  function openLightboxWithNode(title, node) {
+  function openLightboxWithNode(title, node, exportOpts = null) {
     const lb = document.getElementById("lightbox");
     if (!lb) return;
     closeLightbox();
@@ -2192,10 +2429,23 @@
     lbX = 0;
     lbY = 0;
 
+    let exportHtml = "";
+    if (exportOpts && exportOpts.kind === "mermaid") {
+      exportHtml = `
+        <button class="tb-btn" id="lb-save-svg" type="button" title="Save diagram as SVG">Save SVG…</button>
+        <button class="tb-btn" id="lb-save-png" type="button" title="Save diagram as PNG">Save PNG…</button>
+      `;
+    } else if (exportOpts && exportOpts.kind === "mdfile") {
+      exportHtml = `
+        <button class="tb-btn" id="lb-save-img" type="button" title="Save image copy">Save Image…</button>
+      `;
+    }
+
     lb.innerHTML = `
       <div class="lb-toolbar">
         <span>${escapeHtml(title)}</span>
         <div class="lb-controls">
+          ${exportHtml}
           <button class="tb-btn" id="lb-zoom-out" type="button" title="Zoom Out" aria-label="Zoom out">−</button>
           <button class="tb-btn" id="lb-zoom-label" type="button" title="Reset Zoom" aria-label="Reset zoom, 100%">100%</button>
           <button class="tb-btn" id="lb-zoom-in" type="button" title="Zoom In" aria-label="Zoom in">+</button>
@@ -2210,6 +2460,19 @@
     holder.appendChild(node);
     lb.classList.remove("hidden");
     applyLightboxTransform();
+
+    if (exportOpts && exportOpts.kind === "mermaid") {
+      lb.querySelector("#lb-save-svg")?.addEventListener("click", () => {
+        exportMermaidSvg(exportOpts.svg, exportOpts.baseName);
+      });
+      lb.querySelector("#lb-save-png")?.addEventListener("click", () => {
+        exportMermaidPng(exportOpts.svg, exportOpts.baseName);
+      });
+    } else if (exportOpts && exportOpts.kind === "mdfile") {
+      lb.querySelector("#lb-save-img")?.addEventListener("click", () => {
+        postIpc("save_mdfile_image", { uri_path: exportOpts.uriPath });
+      });
+    }
 
     const stepLb = (delta) => {
       lbScale = Math.max(0.5, Math.min(4.0, +(lbScale + delta).toFixed(2)));
@@ -2317,9 +2580,12 @@
 
   function openLightboxFromImage(img) {
     const clone = document.createElement("img");
-    clone.src = img.currentSrc || img.src;
+    const rawSrc = img.currentSrc || img.src;
+    clone.src = rawSrc;
     clone.alt = img.alt || "";
-    openLightboxWithNode(img.alt || "Image Preview", clone);
+    const exportOpts =
+      rawSrc && rawSrc.startsWith(mdfileOrigin) ? { kind: "mdfile", uriPath: rawSrc } : null;
+    openLightboxWithNode(img.alt || "Image Preview", clone, exportOpts);
   }
 
   function openLightboxFromMermaid(pre) {
@@ -2327,7 +2593,12 @@
     if (!svg) return;
     const clone = svg.cloneNode(true);
     clone.removeAttribute("style");
-    openLightboxWithNode("Mermaid Diagram", clone);
+    const idx = pre.dataset.mermaidIndex || "1";
+    openLightboxWithNode("Mermaid Diagram", clone, {
+      kind: "mermaid",
+      svg,
+      baseName: exportBaseName(`diagram-${idx}`),
+    });
   }
 
   let contextMenuWired = false;
@@ -2402,8 +2673,19 @@
       }
       if (img && !img.closest("a[href]")) {
         items.push({ label: "Zoom Image", fn: () => openLightboxFromImage(img) });
+        const rawSrc = img.currentSrc || img.src;
+        if (rawSrc && rawSrc.startsWith(mdfileOrigin)) {
+          items.push({
+            label: "Save Image…",
+            fn: () => postIpc("save_mdfile_image", { uri_path: rawSrc }),
+          });
+        }
       } else if (mermaidPre && mermaidPre.querySelector("svg")) {
+        const svg = mermaidPre.querySelector("svg");
+        const baseName = exportBaseName(`diagram-${mermaidPre.dataset.mermaidIndex || "1"}`);
         items.push({ label: "Zoom Diagram", fn: () => openLightboxFromMermaid(mermaidPre) });
+        items.push({ label: "Save Diagram as SVG…", fn: () => exportMermaidSvg(svg, baseName) });
+        items.push({ label: "Save Diagram as PNG…", fn: () => exportMermaidPng(svg, baseName) });
       }
 
       if (items.length > 0) {
@@ -2648,6 +2930,18 @@
         </div>
         <div class="prefs-row">
           <label class="pop-check">
+            <input type="checkbox" id="pref-restore-session" ${cfg.restore_session !== false ? "checked" : ""}>
+            <span>Restore previous tabs on startup</span>
+          </label>
+          <div class="prefs-desc">Reopens your open tabs and active tab when launching GlimpseMD without a file argument. Disabling clears saved session tabs.</div>
+          <label class="pop-check">
+            <input type="checkbox" id="pref-remember-scroll" ${cfg.remember_scroll_position !== false ? "checked" : ""}>
+            <span>Remember scroll position per file</span>
+          </label>
+          <div class="prefs-desc">Saves your reading position for each Markdown file so reopening it resumes where you left off. Disabling clears saved positions.</div>
+        </div>
+        <div class="prefs-row">
+          <label class="pop-check">
             <input type="checkbox" id="pref-pin" ${cfg.always_on_top ? "checked" : ""}>
             <span>Keep window Always on Top (<code>Ctrl+Shift+P</code>)</span>
           </label>
@@ -2864,6 +3158,12 @@
     });
     modal.querySelector("#pref-always-tabs")?.addEventListener("change", (e) => {
       updateConfig({ always_show_tab_bar: e.target.checked });
+    });
+    modal.querySelector("#pref-restore-session")?.addEventListener("change", (e) => {
+      updateConfig({ restore_session: e.target.checked });
+    });
+    modal.querySelector("#pref-remember-scroll")?.addEventListener("change", (e) => {
+      updateConfig({ remember_scroll_position: e.target.checked });
     });
     modal.querySelector("#pref-pin")?.addEventListener("change", (e) => {
       updateConfig({ always_on_top: e.target.checked });

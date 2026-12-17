@@ -847,10 +847,44 @@ ul.toc-list {
 }
 
 .markdown-body pre.mermaid {
+  position: relative;
   background: transparent;
   border: none;
   text-align: center;
   padding: 8px 0;
+}
+
+.mermaid-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  z-index: 2;
+}
+
+.markdown-body pre.mermaid:hover .mermaid-actions,
+.markdown-body pre.mermaid:focus-within .mermaid-actions {
+  opacity: 1;
+}
+
+.mermaid-action-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--body-font);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mermaid-action-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
 }
 
 /* GitHub Alerts */
@@ -1528,6 +1562,24 @@ mark.find-match-active {
 .tab-item:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+
+.tab-item.tab-dragging {
+  opacity: 0.45;
+}
+
+.tab-item.tab-drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tab-item.tab-drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+body.tabs-reordering,
+body.tabs-reordering * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 
 .tab-item.active {

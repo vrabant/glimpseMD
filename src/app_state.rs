@@ -7,7 +7,7 @@ use glimpsemd::updater::UpdateCheckResult;
 use glimpsemd::util;
 use glimpsemd::watcher::FileWatcher;
 use glimpsemd::windows_assoc;
-use glimpsemd::workspace::WorkspaceTree;
+use glimpsemd::workspace::{self, WorkspaceTree};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -19,6 +19,7 @@ pub enum UserEvent {
     IpcMessage(String),
     FileChanged(PathBuf),
     FilesDropped(Vec<PathBuf>),
+    FolderDropped(PathBuf),
     DragHover(bool),
     ExternalOpen(Option<PathBuf>),
     UpdateCheckDone(UpdateCheckResult),
@@ -138,6 +139,21 @@ impl SharedDocState {
             let next_idx = idx.min(self.tabs.len() - 1);
             self.active_tab_id = self.tabs[next_idx].id;
         }
+    }
+
+    pub fn reorder_tab(&mut self, from_id: u64, to_id: u64) -> bool {
+        if from_id == to_id {
+            return false;
+        }
+        let Some(from_idx) = self.tabs.iter().position(|t| t.id == from_id) else {
+            return false;
+        };
+        let Some(to_idx) = self.tabs.iter().position(|t| t.id == to_id) else {
+            return false;
+        };
+        let tab = self.tabs.remove(from_idx);
+        self.tabs.insert(to_idx, tab);
+        true
     }
 }
 
@@ -364,11 +380,18 @@ pub fn load_document_into_state(
     })
     .ok();
 
-    let version = {
+    let resolved_scroll = opts.scroll_y;
+    let effective_scroll = {
         let mut st = write_state(shared);
         if let Some(cfg) = updated_cfg {
             st.config = cfg;
         }
+        let has_fragment = opts.fragment.as_deref().is_some_and(|f| !f.is_empty());
+        let saved_scroll = if has_fragment {
+            None
+        } else {
+            resolved_scroll.or_else(|| st.config.get_scroll_position(&clean_path))
+        };
         {
             let tab = st.active_tab_mut();
             tab.current_file = Some(clean_path.clone());
@@ -376,26 +399,101 @@ pub fn load_document_into_state(
             tab.git_root = git_root;
             tab.raw_markdown = raw;
             tab.rendered = Some(rendered);
+            tab.scroll_y = saved_scroll.unwrap_or(0);
             if opts.push_history {
                 tab.history
                     .push(HistoryEntry::new(clean_path.clone(), opts.fragment.clone()));
             }
         }
         st.doc_version += 1;
-        st.doc_version
+        (st.doc_version, saved_scroll)
     };
+    let (version, saved_scroll) = effective_scroll;
 
+    save_session_state(config_path, shared);
     sync_window_for_active_tab(shared, watcher, window);
 
     let mdapp = protocol::MDAPP_ORIGIN;
     let url = match opts.fragment.filter(|f| !f.is_empty()) {
         Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
-        None => match opts.scroll_y.filter(|&y| y > 0) {
+        None => match saved_scroll.filter(|&y| y > 0) {
             Some(y) => format!("{mdapp}/doc?v={version}&scroll={y}"),
             None => format!("{mdapp}/doc?v={version}"),
         },
     };
     Some(url)
+}
+
+pub fn save_session_state(config_path: &Path, shared: &Arc<RwLock<SharedDocState>>) {
+    let (restore_session, remember_scroll, tab_paths, active_idx, active_file_scroll) = {
+        let st = read_state(shared);
+        let mut paths = Vec::new();
+        let mut active_index = 0usize;
+        for tab in &st.tabs {
+            if let Some(ref p) = tab.current_file {
+                let s = util::strip_verbatim_str(p);
+                if !s.trim().is_empty() && !protocol::is_unc_path_str(&s) {
+                    if tab.id == st.active_tab_id {
+                        active_index = paths.len();
+                    }
+                    paths.push(s);
+                }
+            }
+        }
+        let active_tab = st.active_tab();
+        let active_scroll = active_tab
+            .current_file
+            .as_ref()
+            .map(|p| (p.clone(), active_tab.scroll_y));
+        (
+            st.config.restore_session,
+            st.config.remember_scroll_position,
+            paths,
+            active_index,
+            active_scroll,
+        )
+    };
+
+    if let Ok(updated) = config::update_at(config_path, |cfg| {
+        if restore_session {
+            cfg.set_session(tab_paths, active_idx);
+        } else {
+            cfg.clear_session();
+        }
+        if remember_scroll {
+            if let Some((ref file, scroll_y)) = active_file_scroll {
+                cfg.set_scroll_position(file, scroll_y);
+            }
+        }
+    }) {
+        write_state(shared).config = updated;
+    }
+}
+
+pub fn save_scroll_for_active_tab(
+    config_path: &Path,
+    shared: &Arc<RwLock<SharedDocState>>,
+    scroll_y: i32,
+) {
+    let clamped = scroll_y.clamp(0, 5_000_000);
+    let persist_target = {
+        let mut st = write_state(shared);
+        let remember = st.config.remember_scroll_position;
+        let tab = st.active_tab_mut();
+        tab.scroll_y = clamped;
+        if remember {
+            tab.current_file.clone()
+        } else {
+            None
+        }
+    };
+    if let Some(file) = persist_target {
+        if let Ok(updated) = config::update_at(config_path, |cfg| {
+            cfg.set_scroll_position(&file, clamped);
+        }) {
+            write_state(shared).config = updated;
+        }
+    }
 }
 
 pub fn step_history(
@@ -477,17 +575,20 @@ pub fn open_path_in_new_or_existing_tab(
         if let Some(tab_id) = st.find_tab_by_path(&clean_path) {
             st.active_tab_id = tab_id;
             st.doc_version += 1;
-            Some(st.doc_version)
+            let scroll = st.active_tab().scroll_y;
+            Some((st.doc_version, scroll))
         } else {
             None
         }
     };
 
-    if let Some(version) = existing {
+    if let Some((version, scroll)) = existing {
+        save_session_state(config_path, shared);
         sync_window_for_active_tab(shared, watcher, window);
         let mdapp = protocol::MDAPP_ORIGIN;
         let url = match fragment.filter(|f| !f.is_empty()) {
             Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
+            None if scroll > 0 => format!("{mdapp}/doc?v={version}&scroll={scroll}"),
             None => format!("{mdapp}/doc?v={version}"),
         };
         let _ = webview.load_url(&url);
@@ -585,7 +686,7 @@ pub fn open_path_in_new_tab(
         return;
     };
 
-    let version = {
+    let (version, saved_scroll) = {
         let mut st = write_state(shared);
         if let Some(cfg) = doc.updated_cfg {
             st.config = cfg;
@@ -593,6 +694,13 @@ pub fn open_path_in_new_tab(
         if let Some(y) = opts.scroll_y {
             st.active_tab_mut().scroll_y = y;
         }
+        let has_fragment = opts.fragment.as_deref().is_some_and(|f| !f.is_empty());
+        let saved_scroll = if has_fragment {
+            None
+        } else {
+            opts.scroll_y
+                .or_else(|| st.config.get_scroll_position(&doc.clean_path))
+        };
         let id = st.add_empty_tab();
         let tab = st.tabs.iter_mut().find(|t| t.id == id).unwrap();
         tab.current_file = Some(doc.clean_path.clone());
@@ -600,21 +708,97 @@ pub fn open_path_in_new_tab(
         tab.git_root = doc.git_root;
         tab.raw_markdown = doc.raw_markdown;
         tab.rendered = Some(doc.rendered);
-        tab.scroll_y = 0;
+        tab.scroll_y = saved_scroll.unwrap_or(0);
         tab.pending_fragment = None;
         tab.history
             .push(HistoryEntry::new(doc.clean_path, opts.fragment.clone()));
         st.doc_version += 1;
-        st.doc_version
+        (st.doc_version, saved_scroll)
     };
 
+    save_session_state(config_path, shared);
     sync_window_for_active_tab(shared, watcher, window);
     let mdapp = protocol::MDAPP_ORIGIN;
     let url = match opts.fragment.filter(|f| !f.is_empty()) {
         Some(f) => format!("{mdapp}/doc?v={version}#{f}"),
-        None => format!("{mdapp}/doc?v={version}"),
+        None => match saved_scroll.filter(|&y| y > 0) {
+            Some(y) => format!("{mdapp}/doc?v={version}&scroll={y}"),
+            None => format!("{mdapp}/doc?v={version}"),
+        },
     };
     let _ = webview.load_url(&url);
+}
+
+pub fn open_workspace_folder(
+    shared: &Arc<RwLock<SharedDocState>>,
+    config_path: &Path,
+    watcher: &mut Option<FileWatcher>,
+    window: &tao::window::Window,
+    webview: &wry::WebView,
+    dir_path: &Path,
+) {
+    let clean_dir = match util::canonical_local_path(dir_path) {
+        Ok(p) => p,
+        Err(blocked) => {
+            show_unc_blocked_dialog(&blocked);
+            return;
+        }
+    };
+    if clean_dir.parent().is_none() || !clean_dir.is_dir() {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("GlimpseMD — Unable to Open Folder")
+            .set_description(format!(
+                "Cannot open filesystem root or non-directory:\n\n{}",
+                clean_dir.display()
+            ))
+            .show();
+        return;
+    }
+
+    let tree = workspace::scan_workspace(&clean_dir, None);
+    let Some(entry_file) = workspace::find_default_markdown_file(&tree) else {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title("GlimpseMD — No Markdown Files")
+            .set_description(format!(
+                "No Markdown files were found in:\n\n{}",
+                clean_dir.display()
+            ))
+            .show();
+        return;
+    };
+
+    if let Ok(updated) = config::update_at(config_path, |cfg| {
+        cfg.toc_open = true;
+        cfg.sidebar_tab = config::SidebarTab::Files;
+    }) {
+        write_state(shared).config = updated;
+    }
+
+    open_path_in_new_or_existing_tab(
+        shared,
+        config_path,
+        watcher,
+        window,
+        webview,
+        &entry_file,
+        None,
+    );
+
+    let needs_folder_reload = {
+        let mut st = write_state(shared);
+        let tab = st.active_tab_mut();
+        if tab.git_root.is_none() {
+            tab.git_root = Some(clean_dir);
+            true
+        } else {
+            false
+        }
+    };
+    if needs_folder_reload {
+        save_session_state(config_path, shared);
+    }
 }
 
 pub fn open_path_in_background_tab(
@@ -649,6 +833,7 @@ pub fn open_path_in_background_tab(
         st.tab_summaries()
     };
 
+    save_session_state(config_path, shared);
     let json = template::safe_json_for_script_tag(&tabs_summary);
     let _ = webview.evaluate_script(&format!(
         "window.__glimpsemdTabsUpdated && window.__glimpsemdTabsUpdated({json});"
@@ -760,5 +945,24 @@ mod tests {
         st.close_tab(1);
         assert_eq!(st.tabs.len(), 1);
         assert_eq!(st.active_tab_id, 3);
+    }
+
+    #[test]
+    fn test_shared_doc_state_reorder_tab() {
+        let mut st = SharedDocState {
+            config: AppConfig::default(),
+            system_dark: false,
+            is_associated: false,
+            tabs: vec![TabState::empty(1), TabState::empty(2), TabState::empty(3)],
+            active_tab_id: 1,
+            next_tab_id: 4,
+            doc_version: 1,
+        };
+
+        assert!(!st.reorder_tab(1, 1));
+        assert!(!st.reorder_tab(1, 99));
+        assert!(st.reorder_tab(3, 1));
+        let ids: Vec<u64> = st.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![3, 1, 2]);
     }
 }

@@ -66,6 +66,7 @@ pub struct AppStatePayload<'a> {
     pub app_version: &'static str,
     pub repo_url: &'static str,
     pub mdapp_origin: &'static str,
+    pub mdfile_origin: &'static str,
     pub platform: &'static str,
 }
 
@@ -174,6 +175,7 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
         app_version: crate::updater::CURRENT_VERSION,
         repo_url: crate::updater::REPO_URL,
         mdapp_origin: crate::protocol::MDAPP_ORIGIN,
+        mdfile_origin: crate::protocol::MDFILE_ORIGIN,
         platform: current_platform_str(),
     };
 
@@ -243,7 +245,7 @@ pub fn render_document_page(ctx: &DocumentPageContext<'_>) -> RenderedPage {
   <div id="prefs-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Preferences"></div>
   <div id="palette-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Command Palette"></div>
   <div id="drop-overlay" class="hidden" aria-hidden="true">
-    <div class="drop-card">Drop Markdown file to open</div>
+    <div class="drop-card">Drop Markdown file or folder to open</div>
   </div>
   <div id="link-preview" class="hidden" aria-hidden="true"></div>
   <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -296,6 +298,7 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
         app_version: crate::updater::CURRENT_VERSION,
         repo_url: crate::updater::REPO_URL,
         mdapp_origin: crate::protocol::MDAPP_ORIGIN,
+        mdfile_origin: crate::protocol::MDFILE_ORIGIN,
         platform: current_platform_str(),
     };
 
@@ -327,7 +330,7 @@ pub fn render_empty_state_page(ctx: &EmptyPageContext<'_>) -> RenderedPage {
   <div id="prefs-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Preferences"></div>
   <div id="palette-modal" class="hidden" aria-modal="true" role="dialog" aria-label="Command Palette"></div>
   <div id="drop-overlay" class="hidden" aria-hidden="true">
-    <div class="drop-card">Drop Markdown file to open</div>
+    <div class="drop-card">Drop Markdown file or folder to open</div>
   </div>
   <div id="link-preview" class="hidden" aria-hidden="true"></div>
   <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>

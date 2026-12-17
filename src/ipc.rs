@@ -3,10 +3,12 @@ use crate::app_state::to_wry_theme;
 use crate::app_state::{
     apply_window_appearance, effective_theme_str, load_document_into_state,
     open_external_with_policy, open_path_in_background_tab, open_path_in_new_tab, read_state,
-    reload_current_file, save_window_geometry, show_unc_blocked_dialog, step_history,
-    sync_window_for_active_tab, write_state, HistoryStatePayload, LinkPreviewPayload,
-    LoadDocOptions, SharedDocState, UserEvent,
+    reload_current_file, save_scroll_for_active_tab, save_session_state, save_window_geometry,
+    show_unc_blocked_dialog, step_history, sync_window_for_active_tab, write_state,
+    HistoryStatePayload, LinkPreviewPayload, LoadDocOptions, SharedDocState, UserEvent,
 };
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use glimpsemd::config;
 use glimpsemd::fonts;
 use glimpsemd::protocol::{self, HistoryEntry, LinkAction};
@@ -18,6 +20,7 @@ use glimpsemd::util;
 use glimpsemd::watcher::FileWatcher;
 use glimpsemd::windows_assoc;
 use glimpsemd::workspace;
+use percent_encoding::percent_decode_str;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tao::event_loop::{ControlFlow, EventLoopProxy};
@@ -175,18 +178,34 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                         if let Some(y) = from_scroll {
                             st.active_tab_mut().scroll_y = y;
                         }
+                        let departing = if st.config.remember_scroll_position {
+                            st.active_tab()
+                                .current_file
+                                .as_ref()
+                                .map(|p| (p.clone(), st.active_tab().scroll_y))
+                        } else {
+                            None
+                        };
                         st.active_tab_id = id;
                         st.doc_version += 1;
                         let version = st.doc_version;
                         let tab = st.active_tab_mut();
                         let frag = tab.pending_fragment.take();
                         let scroll = tab.scroll_y;
-                        Some((version, frag, scroll))
+                        Some((version, frag, scroll, departing))
                     } else {
                         None
                     }
                 };
-                if let Some((version, frag, scroll)) = nav_opt {
+                if let Some((version, frag, scroll, departing)) = nav_opt {
+                    if let Some((dep_file, dep_y)) = departing {
+                        if let Ok(updated) = config::update_at(ctx.config_path, |cfg| {
+                            cfg.set_scroll_position(&dep_file, dep_y);
+                        }) {
+                            write_state(ctx.shared).config = updated;
+                        }
+                    }
+                    save_session_state(ctx.config_path, ctx.shared);
                     sync_window_for_active_tab(ctx.shared, ctx.watcher, ctx.window);
                     let mdapp = protocol::MDAPP_ORIGIN;
                     let url = match frag.filter(|f| !f.is_empty()) {
@@ -210,6 +229,7 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                     let tab = st.active_tab_mut();
                     (version, tab.pending_fragment.take(), tab.scroll_y)
                 };
+                save_session_state(ctx.config_path, ctx.shared);
                 sync_window_for_active_tab(ctx.shared, ctx.watcher, ctx.window);
                 let mdapp = protocol::MDAPP_ORIGIN;
                 let url = match frag.filter(|f| !f.is_empty()) {
@@ -236,10 +256,42 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                 st.doc_version += 1;
                 st.doc_version
             };
+            save_session_state(ctx.config_path, ctx.shared);
             sync_window_for_active_tab(ctx.shared, ctx.watcher, ctx.window);
             let _ = ctx
                 .webview
                 .load_url(&format!("{}/doc?v={version}", protocol::MDAPP_ORIGIN));
+        }
+        "reorder_tab" => {
+            if let (Some(from_id), Some(to_id)) = (
+                val.get("from_id").and_then(|v| v.as_u64()),
+                val.get("to_id").and_then(|v| v.as_u64()),
+            ) {
+                let tabs_opt = {
+                    let mut st = write_state(ctx.shared);
+                    if st.reorder_tab(from_id, to_id) {
+                        Some(st.tab_summaries())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(tabs_summary) = tabs_opt {
+                    save_session_state(ctx.config_path, ctx.shared);
+                    let json = template::safe_json_for_script_tag(&tabs_summary);
+                    let _ = ctx.webview.evaluate_script(&format!(
+                        "window.__glimpsemdTabsUpdated && window.__glimpsemdTabsUpdated({json});"
+                    ));
+                }
+            }
+        }
+        "save_scroll" => {
+            if let Some(y) = val
+                .get("scroll_y")
+                .and_then(|v| v.as_i64())
+                .map(|n| n.clamp(0, 5_000_000) as i32)
+            {
+                save_scroll_for_active_tab(ctx.config_path, ctx.shared, y);
+            }
         }
         "navigate_link" => {
             if let Some(href) = val.get("href").and_then(|v| v.as_str()) {
@@ -574,6 +626,100 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                 }
             }
         }
+        "save_exported_file" => {
+            let kind = val.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            let default_raw = val
+                .get("default_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("diagram");
+            let parsed = match kind {
+                "svg" => val
+                    .get("utf8")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty() && s.len() <= 10 * 1024 * 1024)
+                    .map(|s| {
+                        (
+                            "SVG Image",
+                            "svg",
+                            sanitize_export_filename(default_raw, "diagram.svg"),
+                            s.as_bytes().to_vec(),
+                        )
+                    }),
+                "png" => val
+                    .get("base64")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty() && s.len() <= 28 * 1024 * 1024)
+                    .and_then(|b64| BASE64_STANDARD.decode(b64).ok())
+                    .filter(|bytes| {
+                        bytes.len() <= 20 * 1024 * 1024 && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                    })
+                    .map(|bytes| {
+                        (
+                            "PNG Image",
+                            "png",
+                            sanitize_export_filename(default_raw, "diagram.png"),
+                            bytes,
+                        )
+                    }),
+                _ => None,
+            };
+            if let Some((filter_label, ext, file_name, bytes)) = parsed {
+                if let Some(save_path) = rfd::FileDialog::new()
+                    .add_filter(filter_label, &[ext])
+                    .set_file_name(&file_name)
+                    .save_file()
+                {
+                    if let Err(e) = std::fs::write(&save_path, bytes) {
+                        rfd::MessageDialog::new()
+                            .set_level(rfd::MessageLevel::Error)
+                            .set_title("GlimpseMD — Export Failed")
+                            .set_description(format!("{}\n\n{e}", save_path.display()))
+                            .show();
+                    }
+                }
+            }
+        }
+        "save_mdfile_image" => {
+            if let Some(raw_uri) = val.get("uri_path").and_then(|v| v.as_str()) {
+                let uri_path = raw_uri
+                    .strip_prefix(protocol::MDFILE_ORIGIN)
+                    .unwrap_or(raw_uri);
+                let resolve_ctx = {
+                    let st = read_state(ctx.shared);
+                    let tab = st.active_tab();
+                    tab.doc_dir.clone().map(|d| (d, tab.git_root.clone()))
+                };
+                if let Some((doc_dir, git_root)) = resolve_ctx {
+                    if let Ok(media) =
+                        protocol::resolve_mdfile_request(uri_path, &doc_dir, git_root.as_deref())
+                    {
+                        let decoded_tail = percent_decode_str(
+                            uri_path.split(['?', '#']).next().unwrap_or(uri_path),
+                        )
+                        .decode_utf8_lossy()
+                        .into_owned();
+                        let default_name = sanitize_export_filename(&decoded_tail, "image.png");
+                        let ext_hint = Path::new(&default_name)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or("png");
+                        if let Some(save_path) = rfd::FileDialog::new()
+                            .add_filter("Image", &[ext_hint])
+                            .set_file_name(&default_name)
+                            .save_file()
+                        {
+                            if let Err(e) = std::fs::write(&save_path, media.bytes) {
+                                rfd::MessageDialog::new()
+                                    .set_level(rfd::MessageLevel::Error)
+                                    .set_title("GlimpseMD — Save Image Failed")
+                                    .set_description(format!("{}\n\n{e}", save_path.display()))
+                                    .show();
+                            }
+                        }
+                    }
+                }
+            }
+        }
         "open_themes_folder" => {
             let dir = themes::user_themes_dir();
             let _ = std::fs::create_dir_all(&dir);
@@ -625,6 +771,7 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                         tabs_on,
                         csp_changed_ver,
                         link_policy_changed,
+                        snapshot_session_now,
                     ) = {
                         let mut st = write_state(ctx.shared);
                         let csp_changed =
@@ -632,6 +779,8 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                         let link_changed = st.config.open_safe_local_files
                             != updated.open_safe_local_files
                             || st.config.allowed_file_extensions != updated.allowed_file_extensions;
+                        let session_turned_on =
+                            !st.config.restore_session && updated.restore_session;
                         st.config = updated;
                         let has_doc = st.active_tab().current_file.is_some();
                         let reload_ver = if csp_changed && has_doc {
@@ -648,8 +797,12 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
                             st.config.open_in_tabs,
                             reload_ver,
                             link_changed,
+                            session_turned_on,
                         )
                     };
+                    if snapshot_session_now {
+                        save_session_state(ctx.config_path, ctx.shared);
+                    }
                     let bg = apply_window_appearance(ctx.hwnd, &cfg_snapshot, sys_dark);
                     let _ = ctx.webview.set_background_color((bg.0, bg.1, bg.2, 255));
                     #[cfg(target_os = "windows")]
@@ -683,6 +836,14 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
             }
         }
         "close_window" => {
+            if let Some(y) = val
+                .get("scroll_y")
+                .and_then(|v| v.as_i64())
+                .map(|n| n.clamp(0, 5_000_000) as i32)
+            {
+                save_scroll_for_active_tab(ctx.config_path, ctx.shared, y);
+            }
+            save_session_state(ctx.config_path, ctx.shared);
             ctx.window.set_visible(false);
             save_window_geometry(
                 ctx.config_path,
@@ -744,5 +905,21 @@ pub fn handle_ipc_message(msg: &str, ctx: &mut IpcContext<'_>) {
             }
         }
         _ => {}
+    }
+}
+
+fn sanitize_export_filename(raw: &str, fallback: &str) -> String {
+    let leaf = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let cleaned: String = leaf
+        .chars()
+        .filter(|&c| {
+            !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.chars().take(120).collect()
     }
 }

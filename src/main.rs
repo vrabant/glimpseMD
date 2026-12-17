@@ -11,8 +11,9 @@ mod server;
 use app_state::to_wry_theme;
 use app_state::{
     apply_window_appearance, load_document_into_state, open_path_in_new_or_existing_tab,
-    read_state, reload_current_file, save_window_geometry, show_unc_blocked_dialog,
-    validate_external_open_path, write_state, LoadDocOptions, SharedDocState, TabState, UserEvent,
+    open_workspace_folder, read_state, reload_current_file, save_session_state,
+    save_window_geometry, show_unc_blocked_dialog, validate_external_open_path, write_state,
+    LoadDocOptions, SharedDocState, TabState, UserEvent,
 };
 use glimpsemd::config;
 use glimpsemd::markdown;
@@ -21,6 +22,7 @@ use glimpsemd::single_instance;
 use glimpsemd::util;
 use glimpsemd::watcher::FileWatcher;
 use glimpsemd::windows_assoc;
+use glimpsemd::workspace;
 use ipc::{handle_ipc_message, start_pipe_listener, IpcContext};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -131,12 +133,88 @@ fn main() {
     let system_dark = windows_assoc::is_system_dark_mode();
     let is_associated = windows_assoc::is_registered();
 
-    let mut initial_tab = TabState::empty(1);
+    let mut initial_tabs: Vec<TabState> = Vec::new();
+    let mut initial_active_tab_id: u64 = 1;
+    let mut next_tab_id: u64 = 2;
     let mut initial_title = "GlimpseMD".to_string();
 
     if let Some(arg_path) = raw_arg_file {
+        let mut initial_tab = TabState::empty(1);
         match util::canonical_local_path(&arg_path) {
             Err(blocked) => show_unc_blocked_dialog(&blocked),
+            Ok(clean) if clean.is_dir() => {
+                if clean.parent().is_none() {
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title("GlimpseMD — Unable to Open Folder")
+                        .set_description(format!(
+                            "Cannot open filesystem root:\n\n{}",
+                            clean.display()
+                        ))
+                        .show();
+                } else {
+                    let tree = workspace::scan_workspace(&clean, None);
+                    match workspace::find_default_markdown_file(&tree) {
+                        Some(entry_file) => {
+                            let clean_entry =
+                                util::canonical_local_path(&entry_file).unwrap_or(entry_file);
+                            match markdown::read_markdown_file(&clean_entry) {
+                                Ok(raw) => {
+                                    let rendered = markdown::render_markdown(&raw);
+                                    initial_tab.doc_dir =
+                                        clean_entry.parent().map(Path::to_path_buf);
+                                    initial_tab.git_root =
+                                        protocol::find_git_root(&clean_entry).or(Some(clean));
+                                    initial_tab.raw_markdown = raw;
+                                    initial_tab.rendered = Some(rendered);
+                                    initial_tab.history.push(HistoryEntry::new(
+                                        clean_entry.clone(),
+                                        initial_fragment.clone(),
+                                    ));
+                                    if let Ok(updated) = config::update_at(&config_path, |cfg| {
+                                        cfg.toc_open = true;
+                                        cfg.sidebar_tab = config::SidebarTab::Files;
+                                        cfg.push_recent_file(&clean_entry);
+                                    }) {
+                                        initial_cfg = updated;
+                                    }
+                                    if initial_fragment.is_none() {
+                                        initial_tab.scroll_y = initial_cfg
+                                            .get_scroll_position(&clean_entry)
+                                            .unwrap_or(0);
+                                    }
+                                    if let Some(name) =
+                                        clean_entry.file_name().and_then(|s| s.to_str())
+                                    {
+                                        initial_title = format!("GlimpseMD - {name}");
+                                    }
+                                    initial_tab.current_file = Some(clean_entry);
+                                }
+                                Err(e) => {
+                                    rfd::MessageDialog::new()
+                                        .set_level(rfd::MessageLevel::Error)
+                                        .set_title("GlimpseMD — Unable to Open File")
+                                        .set_description(format!(
+                                            "{}\n\n{e}",
+                                            clean_entry.display()
+                                        ))
+                                        .show();
+                                }
+                            }
+                        }
+                        None => {
+                            rfd::MessageDialog::new()
+                                .set_level(rfd::MessageLevel::Info)
+                                .set_title("GlimpseMD — No Markdown Files")
+                                .set_description(format!(
+                                    "No Markdown files were found in:\n\n{}",
+                                    clean.display()
+                                ))
+                                .show();
+                        }
+                    }
+                }
+            }
             Ok(clean) => match markdown::read_markdown_file(&clean) {
                 Ok(raw) => {
                     let rendered = markdown::render_markdown(&raw);
@@ -152,6 +230,9 @@ fn main() {
                     }) {
                         initial_cfg = updated;
                     }
+                    if initial_fragment.is_none() {
+                        initial_tab.scroll_y = initial_cfg.get_scroll_position(&clean).unwrap_or(0);
+                    }
                     if let Some(name) = clean.file_name().and_then(|s| s.to_str()) {
                         initial_title = format!("GlimpseMD - {name}");
                     }
@@ -166,6 +247,58 @@ fn main() {
                 }
             },
         }
+        initial_tabs.push(initial_tab);
+    } else if !force_new_window
+        && initial_cfg.restore_session
+        && !initial_cfg.session_tabs.is_empty()
+    {
+        let mut id_counter = 1u64;
+        let saved_active = initial_cfg.session_active_index;
+        let mut restored_active_id: Option<u64> = None;
+        for (src_idx, raw_path) in initial_cfg.session_tabs.iter().enumerate() {
+            let p = Path::new(raw_path);
+            let Ok(clean) = util::canonical_local_path(p) else {
+                continue;
+            };
+            if !protocol::is_markdown_path(&clean) || !clean.is_file() {
+                continue;
+            }
+            let Ok(raw) = markdown::read_markdown_file(&clean) else {
+                continue;
+            };
+            let rendered = markdown::render_markdown(&raw);
+            let mut tab = TabState::empty(id_counter);
+            tab.doc_dir = clean.parent().map(Path::to_path_buf);
+            tab.git_root = protocol::find_git_root(&clean);
+            tab.raw_markdown = raw;
+            tab.rendered = Some(rendered);
+            tab.scroll_y = initial_cfg.get_scroll_position(&clean).unwrap_or(0);
+            tab.history.push(HistoryEntry::new(clean.clone(), None));
+            tab.current_file = Some(clean);
+            if src_idx == saved_active || (restored_active_id.is_none() && src_idx > saved_active) {
+                restored_active_id = Some(id_counter);
+            }
+            initial_tabs.push(tab);
+            id_counter += 1;
+        }
+        if initial_tabs.is_empty() {
+            initial_tabs.push(TabState::empty(1));
+            initial_active_tab_id = 1;
+            next_tab_id = 2;
+        } else {
+            initial_active_tab_id =
+                restored_active_id.unwrap_or_else(|| initial_tabs.last().unwrap().id);
+            next_tab_id = id_counter;
+            if let Some(active) = initial_tabs.iter().find(|t| t.id == initial_active_tab_id) {
+                if let Some(ref p) = active.current_file {
+                    if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                        initial_title = format!("GlimpseMD - {name}");
+                    }
+                }
+            }
+        }
+    } else {
+        initial_tabs.push(TabState::empty(1));
     }
 
     let start_always_on_top = initial_cfg.always_on_top;
@@ -179,15 +312,18 @@ fn main() {
         _ => None,
     };
     let init_max = initial_cfg.window_maximized;
-    let initial_watch_file = initial_tab.current_file.clone();
+    let initial_watch_file = initial_tabs
+        .iter()
+        .find(|t| t.id == initial_active_tab_id)
+        .and_then(|t| t.current_file.clone());
 
     let shared = Arc::new(RwLock::new(SharedDocState {
         config: initial_cfg,
         system_dark,
         is_associated,
-        tabs: vec![initial_tab],
-        active_tab_id: 1,
-        next_tab_id: 2,
+        tabs: initial_tabs,
+        active_tab_id: initial_active_tab_id,
+        next_tab_id,
         doc_version: 1,
     }));
 
@@ -252,8 +388,14 @@ fn main() {
     });
 
     let mdapp = protocol::MDAPP_ORIGIN;
+    let (has_init_file, init_scroll) = {
+        let st = read_state(&shared);
+        let tab = st.active_tab();
+        (tab.current_file.is_some(), tab.scroll_y)
+    };
     let initial_url = match initial_fragment.as_deref() {
-        Some(f) if initial_watch_file.is_some() => format!("{mdapp}/doc#{f}"),
+        Some(f) if has_init_file && !f.is_empty() => format!("{mdapp}/doc#{f}"),
+        _ if has_init_file && init_scroll > 0 => format!("{mdapp}/doc?scroll={init_scroll}"),
         _ => format!("{mdapp}/doc"),
     };
     let allowed_origin_prefix = format!("{mdapp}/");
@@ -286,7 +428,11 @@ fn main() {
         .with_drag_drop_handler(move |event| {
             match event {
                 DragDropEvent::Enter { paths, .. } => {
-                    if paths.iter().any(|p| protocol::is_markdown_path(p)) {
+                    let has_valid = paths.iter().any(|p| {
+                        protocol::is_markdown_path(p)
+                            || (p.is_dir() && !protocol::is_unc_path_str(&p.to_string_lossy()))
+                    });
+                    if has_valid {
                         let _ = drop_proxy.send_event(UserEvent::DragHover(true));
                     }
                 }
@@ -296,11 +442,17 @@ fn main() {
                 DragDropEvent::Drop { paths, .. } => {
                     let _ = drop_proxy.send_event(UserEvent::DragHover(false));
                     let md_paths: Vec<PathBuf> = paths
-                        .into_iter()
+                        .iter()
                         .filter(|p| protocol::is_markdown_path(p))
+                        .cloned()
                         .collect();
                     if !md_paths.is_empty() {
                         let _ = drop_proxy.send_event(UserEvent::FilesDropped(md_paths));
+                    } else if let Some(dir) = paths
+                        .into_iter()
+                        .find(|p| p.is_dir() && !protocol::is_unc_path_str(&p.to_string_lossy()))
+                    {
+                        let _ = drop_proxy.send_event(UserEvent::FolderDropped(dir));
                     }
                 }
                 _ => {}
@@ -363,6 +515,7 @@ fn main() {
                 ..
             } => {
                 window.set_visible(false);
+                save_session_state(&config_path, &shared);
                 save_window_geometry(&config_path, &window, last_logical_size, last_phys_pos);
                 *control_flow = ControlFlow::Exit;
             }
@@ -415,6 +568,16 @@ fn main() {
                         );
                     }
                 }
+            }
+            Event::UserEvent(UserEvent::FolderDropped(dir_path)) => {
+                open_workspace_folder(
+                    &shared,
+                    &config_path,
+                    &mut watcher,
+                    &window,
+                    &webview,
+                    &dir_path,
+                );
             }
             Event::UserEvent(UserEvent::ShowWindow) => {
                 if !window_shown {

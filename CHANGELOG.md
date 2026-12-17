@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Session Restore & Per-File Scroll Memory:** Reopens previous tabs and the active tab on startup when launched without arguments (`restore_session`), and remembers per-file scroll positions across tabs and restarts (`remember_scroll_position`, LRU up to 100 files). Both have independent toggles under **Preferences → Behavior** (disabling clears saved entries).
+- **Mermaid & Image Export:** Hover/focus **Save SVG** / **Save PNG** buttons on Mermaid diagrams, lightbox **Save SVG…** / **Save PNG…** and **Save Image…** (for local `mdfile://` images), plus matching right-click context-menu actions.
+- **Tab Reordering & Folder Drop:** Drag-and-drop tabs on the tab bar or move the focused tab with `Alt+Shift+Left` / `Alt+Shift+Right`; drop a folder onto the window or pass a directory on the command line to open its **Workspace Files** tree and default Markdown file (`README.md` / `index.md` / first `.md`).
+- **Broader Linux Compatibility:** Linux release builds now compile on Debian 12 (`bookworm`, `glibc 2.36`) for compatibility with Debian 12+, Ubuntu 24.04+, Linux Mint 22+, and Fedora.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

@@ -2,7 +2,7 @@ use crate::protocol;
 use crate::util::strip_verbatim;
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_DEPTH: usize = 6;
 const MAX_FILES: usize = 500;
@@ -203,6 +203,37 @@ pub fn scan_workspace(doc_dir: &Path, git_root: Option<&Path>) -> WorkspaceTree 
     }
 }
 
+fn find_first_markdown_node(nodes: &[WorkspaceNode]) -> Option<PathBuf> {
+    for node in nodes {
+        match node {
+            WorkspaceNode::File { path, .. } => return Some(PathBuf::from(path)),
+            WorkspaceNode::Dir { children, .. } => {
+                if let Some(found) = find_first_markdown_node(children) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Picks the default file to display when opening a workspace directory:
+/// prefers top-level `README.md` (or `.markdown`/`.mkd`), otherwise the first Markdown file.
+pub fn find_default_markdown_file(tree: &WorkspaceTree) -> Option<PathBuf> {
+    for node in &tree.nodes {
+        if let WorkspaceNode::File { name, path, .. } = node {
+            if name.eq_ignore_ascii_case("README.md")
+                || name.eq_ignore_ascii_case("README.markdown")
+                || name.eq_ignore_ascii_case("README.mdown")
+                || name.eq_ignore_ascii_case("README.mkd")
+            {
+                return Some(PathBuf::from(path));
+            }
+        }
+    }
+    find_first_markdown_node(&tree.nodes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +357,26 @@ mod tests {
         let tree = scan_workspace(tmp.path(), None);
         assert_eq!(tree.total_files, MAX_FILES);
         assert!(tree.truncated);
+    }
+
+    #[test]
+    fn test_find_default_markdown_file_prefers_top_level_readme() {
+        let tmp = TempDir::new().unwrap();
+        let sub = tmp.path().join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("README.md"), "# Sub README").unwrap();
+        std::fs::write(tmp.path().join("alpha.md"), "# Alpha").unwrap();
+        std::fs::write(tmp.path().join("readme.md"), "# Root README").unwrap();
+
+        let tree = scan_workspace(tmp.path(), None);
+        let picked = find_default_markdown_file(&tree).unwrap();
+        assert_eq!(
+            picked.file_name().unwrap().to_string_lossy().to_lowercase(),
+            "readme.md"
+        );
+        assert_eq!(
+            picked.parent().unwrap().canonicalize().unwrap(),
+            tmp.path().canonicalize().unwrap()
+        );
     }
 }

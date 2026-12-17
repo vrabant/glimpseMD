@@ -21,14 +21,14 @@ Open `.md`, `.markdown`, `.mdown`, and `.mkd` files directly from your file mana
   - Benign raw HTML (`<details>`, `<table>`, `<picture>`, `<kbd>`, `<sub>`, `<sup>`, inline `<svg>`) preserved; smart punctuation off by default.
 - **Reader-First UX:**
   - True-black Dark mode, crisp Light mode, OS `System` theme syncing (titlebar/Mica on Windows, `gsettings`/GTK theme on Linux, CSS, syntax palette, Mermaid, and WebView), plus 12 built-in themes (`Default`, `Catppuccin`, `Dracula`, `GitHub`, `Gruvbox`, `High Contrast`, `Nord`, `One Dark`, `Paper`, `Sepia`, `Solarized`, `Tokyo Night`) or custom `.css` files in `%APPDATA%\GlimpseMD\themes\` (Windows) or `~/.config/GlimpseMD/themes/` (Linux).
-  - Optional **Tabbed View** (single-instance Named Pipe on Windows / `0600` Unix domain socket on Linux when **Open files in tabs** is enabled, toggleable back to separate windows, plus `--new-window`).
+  - Optional **Tabbed View** (single-instance Named Pipe on Windows / `0600` Unix domain socket on Linux when **Open files in tabs** is enabled, toggleable back to separate windows, plus `--new-window`), with **drag-and-drop** / keyboard (`Alt+Shift+Left`/`Right`) tab reordering and **Session Restore & Per-File Scroll Memory** (both independently toggleable under **Preferences → Behavior**).
   - **Always-on-Top** window pin (`Ctrl+Shift+P`).
   - Drag-resizable **Sidebar** (persisted width `180`–`520` px) with **Outline / TOC** (`h1`–`h4`, independent `10`–`20` px font size, active-section scroll-spy, clickable `#` anchor links) and filterable **Workspace Files** tree (`Ctrl+Shift+E`, scoped to `.git` root or current folder).
   - Keyboard-first **Command Palette** (`Ctrl+K`) to jump to document headings (`#`), open workspace/recent files, switch color themes (`@`), or run commands (`>`).
   - Screen-reader and keyboard accessibility support (skip-to-content link, ARIA roles/menus/tabs/live announcements, modal focus trapping, visible `:focus-visible` indicators, and `prefers-reduced-motion` support).
   - Line-numbered **View Source** (`Ctrl+U`) with word-wrap toggle, Copy Raw Markdown, and scroll-position sync.
   - Floating **Find in Page** (`Ctrl+F`) across Rendered and Source views.
-  - Browser-style **Link Hover Preview** pill (with missing-target detection), click-to-zoom/pan **Lightbox** for images and Mermaid diagrams, **Ctrl+Click** / middle-click to open links in a new tab (or new window when tabs are disabled), and **Shift+Click** to open in a new window.
+  - Browser-style **Link Hover Preview** pill (with missing-target detection), click-to-zoom/pan **Lightbox** for images and Mermaid diagrams (with **Save SVG…** / **Save PNG…** diagram export and **Save Image…** for local images, plus hover buttons on diagrams), **Ctrl+Click** / middle-click to open links in a new tab (or new window when tabs are disabled), and **Shift+Click** to open in a new window.
   - Live **auto-reload** on disk changes (including atomic editor temp-file renames) plus `Ctrl+R` / `F5` manual reload.
   - **Export Standalone HTML…** (self-contained `.html` with inlined active theme & syntax styles) and **Print / Save as PDF** via Edge Print Preview with Force Light (ink-friendly) mode, independent print font scale, `@page` margin presets, code-line wrapping, and frontmatter toggle.
   - Lightweight **About** dialog with an opt-in **Check for Updates…** button (zero background/startup network requests).
@@ -56,9 +56,10 @@ Opening untrusted READMEs and downloaded `.md` files should be safe by default:
 
 #### Windows
 1. Download `glimpsemd-windows-x64.exe` (or `glimpsemd-windows-arm64.exe` for Windows ARM64) from [GitHub Releases](https://github.com/vrabant/glimpseMD/releases) (rename to `glimpsemd.exe` if desired).
-2. Run it directly, drop any `.md` file onto the window, or launch from a terminal:
+2. Run it directly, drop any `.md` file or folder onto the window, or launch from a terminal:
    ```powershell
    glimpsemd.exe path\to\README.md
+   glimpsemd.exe path\to\folder
    ```
 3. To register `.md` / `.markdown` / `.mdown` / `.mkd` per-user (no admin required), either toggle **Default Markdown Viewer** under **File → Preferences… → Windows** (or on the start screen), or run:
    ```powershell
@@ -67,7 +68,7 @@ Opening untrusted READMEs and downloaded `.md` files should be safe by default:
    ```
 
 #### Linux
-Download packages or portable archives for `x64` (`amd64` / `x86_64`) or `arm64` (`aarch64`) from [GitHub Releases](https://github.com/vrabant/glimpseMD/releases):
+Download packages or portable archives for `x64` (`amd64` / `x86_64`) or `arm64` (`aarch64`) from [GitHub Releases](https://github.com/vrabant/glimpseMD/releases) (built on Debian 12 `bookworm` for broad Debian 12+ / Ubuntu / Fedora `glibc` compatibility):
 
 - **Debian / Ubuntu (`.deb`):** Automatically installs GTK 3 / WebKitGTK 4.1 dependencies, the desktop entry, and icon:
   ```bash
@@ -106,6 +107,7 @@ winget install GlimpseMD.GlimpseMD
 | `Ctrl+,` | Open Preferences dialog |
 | `Ctrl+T` / `Ctrl+W` | New tab / close active tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch between open tabs |
+| `Alt+Shift+Left` / `Alt+Shift+Right` | Reorder the focused tab left / right |
 | `Ctrl+U` | Toggle View Source |
 | `Ctrl+F` | Find in page |
 | `Ctrl+K` | Open Command Palette (headings, workspace/recent files, themes, commands) |

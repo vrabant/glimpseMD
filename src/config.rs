@@ -81,6 +81,12 @@ pub enum SidebarTab {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScrollEntry {
+    pub path: String,
+    pub scroll_y: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeMode,
@@ -99,6 +105,8 @@ pub struct AppConfig {
     pub open_in_tabs: bool,
     pub open_middle_click_in_background: bool,
     pub always_show_tab_bar: bool,
+    pub restore_session: bool,
+    pub remember_scroll_position: bool,
     pub always_on_top: bool,
     pub mica_backdrop: bool,
     pub match_titlebar_color: bool,
@@ -108,6 +116,9 @@ pub struct AppConfig {
     pub allowed_file_extensions: Vec<String>,
     pub print: PrintConfig,
     pub recent_files: Vec<String>,
+    pub session_tabs: Vec<String>,
+    pub session_active_index: usize,
+    pub scroll_positions: Vec<ScrollEntry>,
     pub window_width: Option<u32>,
     pub window_height: Option<u32>,
     pub window_x: Option<i32>,
@@ -134,6 +145,8 @@ impl Default for AppConfig {
             open_in_tabs: true,
             open_middle_click_in_background: true,
             always_show_tab_bar: false,
+            restore_session: true,
+            remember_scroll_position: true,
             always_on_top: false,
             mica_backdrop: true,
             match_titlebar_color: true,
@@ -143,12 +156,23 @@ impl Default for AppConfig {
             allowed_file_extensions: crate::protocol::default_allowed_extensions(),
             print: PrintConfig::default(),
             recent_files: Vec::new(),
+            session_tabs: Vec::new(),
+            session_active_index: 0,
+            scroll_positions: Vec::new(),
             window_width: None,
             window_height: None,
             window_x: None,
             window_y: None,
             window_maximized: false,
         }
+    }
+}
+
+fn paths_match(a: &str, b: &str) -> bool {
+    if cfg!(target_os = "windows") {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
     }
 }
 
@@ -171,12 +195,32 @@ impl AppConfig {
         if self.recent_files.len() > 10 {
             self.recent_files.truncate(10);
         }
+        self.session_tabs
+            .retain(|p| !p.trim().is_empty() && !crate::protocol::is_unc_path_str(p));
+        if self.session_tabs.len() > 32 {
+            self.session_tabs.truncate(32);
+        }
+        self.session_active_index = self
+            .session_active_index
+            .min(self.session_tabs.len().saturating_sub(1));
+        self.scroll_positions.retain_mut(|e| {
+            let valid = !e.path.trim().is_empty()
+                && !crate::protocol::is_unc_path_str(&e.path)
+                && e.scroll_y > 0;
+            if valid {
+                e.scroll_y = e.scroll_y.clamp(1, 5_000_000);
+            }
+            valid
+        });
+        if self.scroll_positions.len() > 100 {
+            self.scroll_positions.truncate(100);
+        }
     }
 
     pub fn push_recent_file(&mut self, path: &Path) {
         let display = path.to_string_lossy().to_string();
         self.recent_files
-            .retain(|existing| !existing.eq_ignore_ascii_case(&display));
+            .retain(|existing| !paths_match(existing, &display));
         self.recent_files.insert(0, display);
         if self.recent_files.len() > 10 {
             self.recent_files.truncate(10);
@@ -191,6 +235,63 @@ impl AppConfig {
 
     pub fn clear_recent_files(&mut self) {
         self.recent_files.clear();
+    }
+
+    pub fn get_scroll_position(&self, path: &Path) -> Option<i32> {
+        if !self.remember_scroll_position {
+            return None;
+        }
+        let target = crate::util::strip_verbatim_str(path);
+        if target.trim().is_empty() || crate::protocol::is_unc_path_str(&target) {
+            return None;
+        }
+        self.scroll_positions
+            .iter()
+            .find(|e| paths_match(&e.path, &target))
+            .filter(|e| e.scroll_y > 0)
+            .map(|e| e.scroll_y)
+    }
+
+    pub fn set_scroll_position(&mut self, path: &Path, scroll_y: i32) {
+        if !self.remember_scroll_position {
+            return;
+        }
+        let target = crate::util::strip_verbatim_str(path);
+        if target.trim().is_empty() || crate::protocol::is_unc_path_str(&target) {
+            return;
+        }
+        self.scroll_positions
+            .retain(|e| !paths_match(&e.path, &target));
+        if scroll_y > 0 {
+            self.scroll_positions.insert(
+                0,
+                ScrollEntry {
+                    path: target,
+                    scroll_y: scroll_y.clamp(1, 5_000_000),
+                },
+            );
+            if self.scroll_positions.len() > 100 {
+                self.scroll_positions.truncate(100);
+            }
+        }
+    }
+
+    pub fn set_session(&mut self, tab_paths: Vec<String>, active_index: usize) {
+        self.session_tabs = tab_paths
+            .into_iter()
+            .filter(|p| !p.trim().is_empty() && !crate::protocol::is_unc_path_str(p))
+            .take(32)
+            .collect();
+        self.session_active_index = active_index.min(self.session_tabs.len().saturating_sub(1));
+    }
+
+    pub fn clear_session(&mut self) {
+        self.session_tabs.clear();
+        self.session_active_index = 0;
+    }
+
+    pub fn clear_scroll_positions(&mut self) {
+        self.scroll_positions.clear();
     }
 
     pub fn apply_json_patch(&mut self, patch: &serde_json::Value) {
@@ -269,6 +370,21 @@ impl AppConfig {
         }
         if let Some(v) = obj.get("always_show_tab_bar").and_then(|v| v.as_bool()) {
             self.always_show_tab_bar = v;
+        }
+        if let Some(v) = obj.get("restore_session").and_then(|v| v.as_bool()) {
+            self.restore_session = v;
+            if !v {
+                self.clear_session();
+            }
+        }
+        if let Some(v) = obj
+            .get("remember_scroll_position")
+            .and_then(|v| v.as_bool())
+        {
+            self.remember_scroll_position = v;
+            if !v {
+                self.clear_scroll_positions();
+            }
         }
         if let Some(v) = obj.get("always_on_top").and_then(|v| v.as_bool()) {
             self.always_on_top = v;
@@ -469,6 +585,8 @@ mod tests {
         assert!(cfg.open_in_tabs);
         assert!(cfg.open_middle_click_in_background);
         assert!(!cfg.always_show_tab_bar);
+        assert!(cfg.restore_session);
+        assert!(cfg.remember_scroll_position);
         assert!(!cfg.always_on_top);
         assert!(cfg.mica_backdrop);
         assert!(cfg.match_titlebar_color);
@@ -483,6 +601,9 @@ mod tests {
         assert!(cfg.print.wrap_code);
         assert!(!cfg.print.include_frontmatter);
         assert!(cfg.recent_files.is_empty());
+        assert!(cfg.session_tabs.is_empty());
+        assert_eq!(cfg.session_active_index, 0);
+        assert!(cfg.scroll_positions.is_empty());
     }
 
     #[test]
@@ -528,14 +649,20 @@ mod tests {
         assert_eq!(cfg.recent_files.len(), 10);
         assert_eq!(cfg.recent_files[0], r"C:\Docs\file_11.md");
 
-        // Re-adding an existing file with different casing moves it to front without duplicating.
-        cfg.push_recent_file(Path::new(r"c:\docs\FILE_5.MD"));
+        // Re-adding an existing file moves it to front without duplicating
+        // (case-insensitive on Windows, case-sensitive on Unix).
+        let duplicate = if cfg!(target_os = "windows") {
+            r"c:\docs\FILE_5.MD"
+        } else {
+            r"C:\Docs\file_5.md"
+        };
+        cfg.push_recent_file(Path::new(duplicate));
         assert_eq!(cfg.recent_files.len(), 10);
-        assert_eq!(cfg.recent_files[0], r"c:\docs\FILE_5.MD");
+        assert_eq!(cfg.recent_files[0], duplicate);
         assert_eq!(
             cfg.recent_files
                 .iter()
-                .filter(|p| p.eq_ignore_ascii_case(r"C:\Docs\file_5.md"))
+                .filter(|p| paths_match(p, r"C:\Docs\file_5.md"))
                 .count(),
             1
         );
@@ -672,5 +799,63 @@ mod tests {
         assert!(cfg.confirm_external_links);
         assert!(!cfg.open_safe_local_files);
         assert_eq!(cfg.allowed_file_extensions, vec!["txt", "docx"]);
+    }
+
+    #[test]
+    fn test_session_and_scroll_position_persistence_and_toggles() {
+        let mut cfg = AppConfig::default();
+        let p1 = Path::new(if cfg!(windows) {
+            r"\\?\C:\docs\a.md"
+        } else {
+            "/docs/a.md"
+        });
+        let p2 = Path::new(if cfg!(windows) {
+            r"C:\docs\b.md"
+        } else {
+            "/docs/b.md"
+        });
+        let unc = Path::new(r"\\server\share\leak.md");
+
+        cfg.set_scroll_position(p1, 420);
+        cfg.set_scroll_position(unc, 900);
+        assert_eq!(cfg.get_scroll_position(p1), Some(420));
+        assert_eq!(cfg.get_scroll_position(unc), None);
+
+        // Moving to 0 removes the entry cleanly.
+        cfg.set_scroll_position(p1, 0);
+        assert_eq!(cfg.get_scroll_position(p1), None);
+
+        // Cap at 100 entries (LRU ordering).
+        for i in 0..110 {
+            let p = PathBuf::from(format!("/docs/f_{i}.md"));
+            cfg.set_scroll_position(&p, i + 10);
+        }
+        assert_eq!(cfg.scroll_positions.len(), 100);
+        assert_eq!(cfg.scroll_positions[0].path, "/docs/f_109.md");
+
+        // Session filters UNC paths and clamps active index.
+        cfg.set_session(
+            vec![
+                p1.to_string_lossy().into_owned(),
+                unc.to_string_lossy().into_owned(),
+                p2.to_string_lossy().into_owned(),
+            ],
+            99,
+        );
+        assert_eq!(cfg.session_tabs.len(), 2);
+        assert_eq!(cfg.session_active_index, 1);
+
+        // Toggling options off clears stored state and prevents new writes.
+        cfg.apply_json_patch(&serde_json::json!({
+            "restore_session": false,
+            "remember_scroll_position": false
+        }));
+        assert!(!cfg.restore_session);
+        assert!(!cfg.remember_scroll_position);
+        assert!(cfg.session_tabs.is_empty());
+        assert!(cfg.scroll_positions.is_empty());
+
+        cfg.set_scroll_position(p2, 250);
+        assert_eq!(cfg.get_scroll_position(p2), None);
     }
 }
