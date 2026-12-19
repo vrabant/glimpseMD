@@ -352,13 +352,48 @@ fn rewrite_img_src(raw_src: &str) -> Option<String> {
         return None;
     }
     let slash_norm = decoded.replace('\\', "/");
-    let encoded =
-        utf8_percent_encode(slash_norm.trim_start_matches('/'), MDFILE_PATH_ENCODE_SET).to_string();
     let origin = crate::protocol::MDFILE_ORIGIN;
-    if slash_norm.starts_with('/') {
+    if let Some(rest) = slash_norm.strip_prefix('/') {
+        let mut parts: Vec<&str> = Vec::new();
+        for seg in rest.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                part => parts.push(part),
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let normalized = parts.join("/");
+        let encoded = utf8_percent_encode(&normalized, MDFILE_PATH_ENCODE_SET).to_string();
         Some(format!("{origin}/root/{encoded}"))
     } else {
-        Some(format!("{origin}/rel/{encoded}"))
+        let mut up: usize = 0;
+        let mut parts: Vec<&str> = Vec::new();
+        for seg in slash_norm.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    if parts.pop().is_none() {
+                        up += 1;
+                    }
+                }
+                part => parts.push(part),
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let normalized = parts.join("/");
+        let encoded = utf8_percent_encode(&normalized, MDFILE_PATH_ENCODE_SET).to_string();
+        if up == 0 {
+            Some(format!("{origin}/rel/{encoded}"))
+        } else {
+            Some(format!("{origin}/up/{up}/{encoded}"))
+        }
     }
 }
 
@@ -1011,7 +1046,7 @@ name = "glimpsemd"
         assert!(doc
             .html_body
             .contains(&format!("{origin}/rel/images/raw%20html%20space.png")));
-        assert!(doc.html_body.contains(&format!("{origin}/rel/../pic.svg")));
+        assert!(doc.html_body.contains(&format!("{origin}/up/1/pic.svg")));
         assert!(doc
             .html_body
             .contains(&format!("{origin}/root/assets/logo.webp")));
@@ -1021,6 +1056,45 @@ name = "glimpsemd"
             "unexpected leak.png in:\n{}",
             doc.html_body
         );
+    }
+
+    #[test]
+    fn test_image_rewriting_normalizes_dot_segments_without_browser_collapse() {
+        let md = r#"
+![up1](../manual-test/sample-diagram.svg)
+![up2](../../assets/logo.svg)
+![mixed_up](sub/../../manual-test/sample-diagram.svg)
+![mixed_rel](a/b/../c.png)
+![cur_dir](./pic.png)
+![root_internal](/fixtures/../fixtures/pic.svg)
+![root_escape](/../escape.png)
+![pct_dots](%2e%2e/pic.svg)
+<picture>
+  <source srcset="../pic.svg 2x">
+  <img src="./fallback.png" alt="fallback">
+</picture>
+"#;
+        let doc = render_markdown(md);
+        let origin = crate::protocol::MDFILE_ORIGIN;
+        assert!(doc
+            .html_body
+            .contains(&format!("{origin}/up/1/manual-test/sample-diagram.svg")));
+        assert!(doc
+            .html_body
+            .contains(&format!("{origin}/up/2/assets/logo.svg")));
+        assert!(doc.html_body.contains(&format!("{origin}/rel/a/c.png")));
+        assert!(doc.html_body.contains(&format!("{origin}/rel/pic.png")));
+        assert!(doc
+            .html_body
+            .contains(&format!("{origin}/root/fixtures/pic.svg")));
+        assert!(!doc.html_body.contains("escape.png"));
+        assert!(doc.html_body.contains(&format!("{origin}/up/1/pic.svg")));
+        assert!(doc.html_body.contains(&format!("{origin}/up/1/pic.svg 2x")));
+        assert!(doc
+            .html_body
+            .contains(&format!("{origin}/rel/fallback.png")));
+        assert!(!doc.html_body.contains("/../"));
+        assert!(!doc.html_body.contains("/./"));
     }
 
     #[test]

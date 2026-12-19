@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tab Reordering & Folder Drop:** Drag-and-drop tabs on the tab bar or move the focused tab with `Alt+Shift+Left` / `Alt+Shift+Right`; drop a folder onto the window or pass a directory on the command line to open its **Workspace Files** tree and default Markdown file (`README.md` / `index.md` / first `.md`).
 - **Broader Linux Compatibility:** Linux release builds now compile on Debian 12 (`bookworm`, `glibc 2.36`) for compatibility with Debian 12+, Ubuntu 24.04+, Linux Mint 22+, and Fedora.
 
+### Fixed
+- **Parent-Relative Local Images:** Local image paths using `..` or `.` (e.g., `../path/to/image.svg`) are now lexically normalized into `/up/<n>/` or `/rel/` `mdfile://` URLs so browser URL normalization no longer strips `/rel/` and triggers `403 Forbidden`.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

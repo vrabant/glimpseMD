@@ -1,5 +1,6 @@
 use crate::util::strip_verbatim_str;
 use percent_encoding::percent_decode_str;
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -393,13 +394,34 @@ pub fn resolve_mdfile_request_with_limit(
 ) -> Result<MediaResponse, ProtocolError> {
     let path_only = uri_path.split(['?', '#']).next().unwrap_or(uri_path);
 
-    let (base, encoded_tail) = if let Some(rest) = path_only.strip_prefix("/rel/") {
-        (doc_dir, rest)
-    } else if let Some(rest) = path_only.strip_prefix("/root/") {
-        (git_root.unwrap_or(doc_dir), rest)
-    } else {
-        return Err(ProtocolError::Forbidden);
-    };
+    let (base, encoded_tail): (Cow<'_, Path>, &str) =
+        if let Some(rest) = path_only.strip_prefix("/rel/") {
+            (Cow::Borrowed(doc_dir), rest)
+        } else if let Some(rest) = path_only.strip_prefix("/root/") {
+            (Cow::Borrowed(git_root.unwrap_or(doc_dir)), rest)
+        } else if let Some(rest) = path_only.strip_prefix("/up/") {
+            let Some((levels_str, tail)) = rest.split_once('/') else {
+                return Err(ProtocolError::Forbidden);
+            };
+            if levels_str.is_empty() || !levels_str.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ProtocolError::Forbidden);
+            }
+            let levels = levels_str
+                .parse::<usize>()
+                .map_err(|_| ProtocolError::Forbidden)?;
+            if !(1..=64).contains(&levels) {
+                return Err(ProtocolError::Forbidden);
+            }
+            let mut ascended = doc_dir.to_path_buf();
+            for _ in 0..levels {
+                if !ascended.pop() {
+                    return Err(ProtocolError::Forbidden);
+                }
+            }
+            (Cow::Owned(ascended), tail)
+        } else {
+            return Err(ProtocolError::Forbidden);
+        };
 
     let decoded = percent_decode_str(encoded_tail)
         .decode_utf8()
@@ -416,7 +438,7 @@ pub fn resolve_mdfile_request_with_limit(
         return Err(ProtocolError::Forbidden);
     }
 
-    let candidate = normalize_join(base, &decoded);
+    let candidate = normalize_join(&base, &decoded);
 
     if is_unc_path_str(&candidate.to_string_lossy()) {
         return Err(ProtocolError::Forbidden);
@@ -705,6 +727,10 @@ mod tests {
             resolve_mdfile_request("/rel/../assets/logo.svg", &docs, Some(&git_root)).unwrap();
         assert_eq!(resp2.mime, "image/svg+xml");
 
+        let resp2_up =
+            resolve_mdfile_request("/up/1/assets/logo.svg", &docs, Some(&git_root)).unwrap();
+        assert_eq!(resp2_up.mime, "image/svg+xml");
+
         let resp3 =
             resolve_mdfile_request("/root/assets/logo.svg", &docs, Some(&git_root)).unwrap();
         assert_eq!(resp3.mime, "image/svg+xml");
@@ -972,6 +998,10 @@ mod tests {
             resolve_mdfile_request("/rel/../../outside.png", &docs, Some(&repo)),
             Err(ProtocolError::Forbidden)
         );
+        assert_eq!(
+            resolve_mdfile_request("/up/2/outside.png", &docs, Some(&repo)),
+            Err(ProtocolError::Forbidden)
+        );
 
         // Without git_root: escaping > 2 parent directories above doc_dir is Forbidden
         let deep = outer.path().join("a").join("b").join("c").join("d");
@@ -980,9 +1010,35 @@ mod tests {
             resolve_mdfile_request("/rel/../../../../outside.png", &deep, None),
             Err(ProtocolError::Forbidden)
         );
+        assert_eq!(
+            resolve_mdfile_request("/up/4/outside.png", &deep, None),
+            Err(ProtocolError::Forbidden)
+        );
         // 2 levels up without git_root is allowed
         let mid_ok = outer.path().join("a").join("b");
         assert!(resolve_mdfile_request("/rel/../../outside.png", &mid_ok, None).is_ok());
+        assert!(resolve_mdfile_request("/up/2/outside.png", &mid_ok, None).is_ok());
+    }
+
+    #[test]
+    fn test_resolve_mdfile_rejects_invalid_up_routes() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+
+        for bad in [
+            "/up/0/a.png",
+            "/up/abc/a.png",
+            "/up/65/a.png",
+            "/up/1/",
+            "/up/1",
+            "/up/1//server/share/a.png",
+        ] {
+            assert_eq!(
+                resolve_mdfile_request(bad, dir.path(), None),
+                Err(ProtocolError::Forbidden),
+                "expected Forbidden for {bad}"
+            );
+        }
     }
 
     #[test]

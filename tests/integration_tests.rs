@@ -137,3 +137,36 @@ Inline math $E = mc^2$\n\n\
     assert!(assets::get_asset("/viewer.js").is_some());
     assert!(syntax_theme_css().contains(".sy-"));
 }
+
+#[test]
+fn test_parent_traversal_image_end_to_end_without_dot_segments() {
+    let repo = TempDir::new().unwrap();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    let docs = repo.path().join("docs");
+    let assets_dir = repo.path().join("assets");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::create_dir_all(&assets_dir).unwrap();
+
+    let webp_bytes = b"RIFFWEBPVP8 ";
+    std::fs::write(assets_dir.join("banner.webp"), webp_bytes).unwrap();
+
+    let rendered = render_markdown("![Banner](../assets/banner.webp)");
+    let marker = "src=\"";
+    let start = rendered.html_body.find(marker).unwrap() + marker.len();
+    let end = start + rendered.html_body[start..].find('"').unwrap();
+    let src = &rendered.html_body[start..end];
+
+    let origin = glimpsemd::protocol::MDFILE_ORIGIN;
+    let uri_path = src
+        .strip_prefix(origin)
+        .expect("image src should use mdfile origin");
+    assert!(
+        !uri_path.split('/').any(|seg| seg == "." || seg == ".."),
+        "emitted mdfile URL must not contain dot segments: {src}"
+    );
+
+    let git_root = find_git_root(&docs).unwrap();
+    let resp = resolve_mdfile_request(uri_path, &docs, Some(&git_root)).unwrap();
+    assert_eq!(resp.mime, "image/webp");
+    assert_eq!(resp.bytes, webp_bytes);
+}
