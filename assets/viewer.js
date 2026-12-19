@@ -8,8 +8,15 @@
   const state = JSON.parse(stateEl.textContent || "{}");
   const isWindows = (state.platform || "windows") === "windows";
   const fileManagerLabel = isWindows ? "Explorer" : "File Manager";
-  const mdappOrigin = state.mdapp_origin || "http://mdapp.localhost";
-  const mdfileOrigin = state.mdfile_origin || "http://mdfile.localhost";
+  const mdappOrigin =
+    state.mdapp_origin === "mdapp://localhost"
+      ? "mdapp://localhost"
+      : "http://mdapp.localhost";
+  const mdfileOrigin =
+    state.mdfile_origin === "mdfile://localhost"
+      ? "mdfile://localhost"
+      : "http://mdfile.localhost";
+  const mdfileBaseUrl = new URL(mdfileOrigin);
   let sourceMode = false;
   let activePopover = null;
   let popoverReturnAnchorId = null;
@@ -236,6 +243,24 @@
       .replace(/'/g, "&#39;");
   }
 
+  function safeInt(val, fallback = 0) {
+    const n = Math.trunc(Number(val));
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function isMdfileUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return false;
+    try {
+      const parsed = new URL(rawUrl);
+      return (
+        parsed.protocol === mdfileBaseUrl.protocol &&
+        parsed.host === mdfileBaseUrl.host
+      );
+    } catch {
+      return false;
+    }
+  }
+
   function effectiveTheme() {
     const mode = state.config.theme || "system";
     if (mode === "light" || mode === "dark") return mode;
@@ -371,6 +396,7 @@
         ? document.activeElement.id
         : null;
     const cfg = state.config;
+    const zoomPercent = safeInt(cfg.zoom_percent, 100);
     const themeLabel =
       cfg.theme === "light" ? "Light" : cfg.theme === "dark" ? "Dark" : "System";
 
@@ -396,7 +422,7 @@
       ${state.is_empty ? "" : `<button class="tb-btn ${sourceMode ? "active" : ""}" id="btn-source" type="button" title="View Source (Ctrl+U)" aria-pressed="${sourceMode ? "true" : "false"}">${ICONS.code}<span>Source</span></button>`}
       <div class="zoom-group" role="group" aria-label="Zoom">
         <button class="tb-btn" id="btn-zoom-out" type="button" title="Zoom Out (Ctrl+-)" aria-label="Zoom out">−</button>
-        <button class="tb-btn" id="btn-zoom-reset" type="button" title="Reset Zoom (Ctrl+0)" aria-label="Reset zoom, ${cfg.zoom_percent}%">${cfg.zoom_percent}%</button>
+        <button class="tb-btn" id="btn-zoom-reset" type="button" title="Reset Zoom (Ctrl+0)" aria-label="Reset zoom, ${zoomPercent}%">${zoomPercent}%</button>
         <button class="tb-btn" id="btn-zoom-in" type="button" title="Zoom In (Ctrl+=)" aria-label="Zoom in">+</button>
       </div>
       <button class="tb-btn" id="btn-theme" type="button" title="Cycle Theme (Ctrl+Shift+T)" aria-label="Theme: ${themeLabel}. Cycle theme mode">${ICONS.sun}<span>${themeLabel}</span></button>
@@ -517,10 +543,11 @@
     bar.classList.remove("hidden");
     const itemsHtml = tabs
       .map((t) => {
+        const tabId = safeInt(t.id, 0);
         const tooltip = t.file_path || t.title;
-        return `<div class="tab-item ${t.active ? "active" : ""}" data-tab-id="${t.id}" role="tab" aria-selected="${t.active ? "true" : "false"}" aria-controls="reader-pane" tabindex="${t.active ? "0" : "-1"}" title="${escapeHtml(tooltip)}">
+        return `<div class="tab-item ${t.active ? "active" : ""}" data-tab-id="${tabId}" role="tab" aria-selected="${t.active ? "true" : "false"}" aria-controls="reader-pane" tabindex="${t.active ? "0" : "-1"}" title="${escapeHtml(tooltip)}">
           <span class="tab-title">${escapeHtml(t.title)}</span>
-          ${tabs.length >= 2 ? `<button class="tab-close" type="button" data-close-id="${t.id}" title="Close Tab (Ctrl+W)" aria-label="Close ${escapeHtml(t.title)}">×</button>` : ""}
+          ${tabs.length >= 2 ? `<button class="tab-close" type="button" data-close-id="${tabId}" title="Close Tab (Ctrl+W)" aria-label="Close ${escapeHtml(t.title)}">×</button>` : ""}
         </div>`;
       })
       .join("");
@@ -1046,6 +1073,7 @@
 
     if (kind === "menu_view") {
       const cfg = state.config;
+      const zoomPercent = safeInt(cfg.zoom_percent, 100);
       const curSbTab = cfg.sidebar_tab === "files" ? "files" : "outline";
       const outlineOn = cfg.toc_open && curSbTab === "outline";
       const filesOn = cfg.toc_open && curSbTab === "files";
@@ -1074,7 +1102,7 @@
         ` : ""}
         <button class="menu-item" id="vm-zoom-in" type="button" role="menuitem" aria-keyshortcuts="Control+Equal"><span>Zoom In</span><span class="menu-shortcut" aria-hidden="true">Ctrl+=</span></button>
         <button class="menu-item" id="vm-zoom-out" type="button" role="menuitem" aria-keyshortcuts="Control+Minus"><span>Zoom Out</span><span class="menu-shortcut" aria-hidden="true">Ctrl+-</span></button>
-        <button class="menu-item" id="vm-zoom-reset" type="button" role="menuitem" aria-keyshortcuts="Control+0"><span>Reset Zoom (${cfg.zoom_percent}%)</span><span class="menu-shortcut" aria-hidden="true">Ctrl+0</span></button>
+        <button class="menu-item" id="vm-zoom-reset" type="button" role="menuitem" aria-keyshortcuts="Control+0"><span>Reset Zoom (${zoomPercent}%)</span><span class="menu-shortcut" aria-hidden="true">Ctrl+0</span></button>
         <div class="menu-divider" role="separator"></div>
         <button class="menu-item" id="vm-theme" type="button" role="menuitem" aria-keyshortcuts="Control+Shift+T">
           <span>Cycle Theme Mode</span>
@@ -2583,8 +2611,7 @@
     const rawSrc = img.currentSrc || img.src;
     clone.src = rawSrc;
     clone.alt = img.alt || "";
-    const exportOpts =
-      rawSrc && rawSrc.startsWith(mdfileOrigin) ? { kind: "mdfile", uriPath: rawSrc } : null;
+    const exportOpts = isMdfileUrl(rawSrc) ? { kind: "mdfile", uriPath: rawSrc } : null;
     openLightboxWithNode(img.alt || "Image Preview", clone, exportOpts);
   }
 
@@ -2674,7 +2701,7 @@
       if (img && !img.closest("a[href]")) {
         items.push({ label: "Zoom Image", fn: () => openLightboxFromImage(img) });
         const rawSrc = img.currentSrc || img.src;
-        if (rawSrc && rawSrc.startsWith(mdfileOrigin)) {
+        if (isMdfileUrl(rawSrc)) {
           items.push({
             label: "Save Image…",
             fn: () => postIpc("save_mdfile_image", { uri_path: rawSrc }),
@@ -2869,7 +2896,8 @@
         return `<optgroup label="Monospace">${monoOpts}</optgroup>${extraOpts ? `<optgroup label="All Installed Fonts">${extraOpts}</optgroup>` : ""}`;
       })();
 
-      const tocFontSize = cfg.toc_font_size || 13;
+      const baseFontSize = safeInt(cfg.base_font_size, 16);
+      const tocFontSize = safeInt(cfg.toc_font_size, 13);
       panelHtml = `
         <div class="prefs-row">
           <label class="prefs-row-label" for="pref-body-font"><span>Body Font</span></label>
@@ -2880,7 +2908,7 @@
           <select class="pop-select" id="pref-code-font">${codeOpts}</select>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label" id="lbl-base-fs"><span>Base Font Size</span><span>${cfg.base_font_size}px</span></div>
+          <div class="prefs-row-label" id="lbl-base-fs"><span>Base Font Size</span><span>${baseFontSize}px</span></div>
           <div class="seg-group three" role="group" aria-labelledby="lbl-base-fs">
             <button class="seg-btn" id="pref-fs-dec" type="button" aria-label="Decrease base font size">−</button>
             <button class="seg-btn" id="pref-fs-reset" type="button" aria-label="Reset base font size to 16px">16px</button>
@@ -2984,6 +3012,7 @@
         </div>
       `;
     } else if (prefsTab === "print") {
+      const printScale = safeInt(print.font_scale, 100);
       panelHtml = `
         <div class="prefs-row">
           <label class="pop-check">
@@ -3001,7 +3030,7 @@
           </label>
         </div>
         <div class="prefs-row">
-          <div class="prefs-row-label" id="lbl-print-scale"><span>Print Font Scale</span><span>${print.font_scale || 100}%</span></div>
+          <div class="prefs-row-label" id="lbl-print-scale"><span>Print Font Scale</span><span>${printScale}%</span></div>
           <div class="seg-group three" role="group" aria-labelledby="lbl-print-scale">
             <button class="seg-btn" id="pref-pr-scale-dec" type="button" aria-label="Decrease print font scale">−</button>
             <button class="seg-btn" id="pref-pr-scale-reset" type="button" aria-label="Reset print font scale to 100%">100%</button>
